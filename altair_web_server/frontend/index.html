@@ -810,6 +810,7 @@
             <option value="servo">Servo (6ch サーボ)</option>
             <option value="solenoid">Solenoid Valve (12ch 電磁弁)</option>
             <option value="robomas">RoboMaster モーター (M3508 / M2006 / GM6020)</option>
+            <option value="vesc">VESC (30A 6S FOC互換ESC)</option>
           </select>
         </div>
         <div class="form-group" id="modal-robomas-group" style="display: none;">
@@ -825,6 +826,25 @@
               <option value="voltage">電圧出力 (-30000〜30000)</option>
               <option value="speed_pid">速度PID制御 (rpm)</option>
               <option value="position_pid">位置PID制御 (deg)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group" id="modal-vesc-group" style="display: none;">
+          <label>VESC モータープリセット / 初期制御モード</label>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <select id="modal-vesc-model" class="form-input">
+              <option value="m2006">M2006 (7極対 / 36.0:1)</option>
+              <option value="m3508">M3508 (7極対 / 19.203:1)</option>
+              <option value="direct">直結 (7極対 / 1.0:1)</option>
+              <option value="custom">カスタム</option>
+            </select>
+            <select id="modal-vesc-mode" class="form-input">
+              <option value="duty">Duty出力 (-0.5〜0.5)</option>
+              <option value="current">電流出力 [A]</option>
+              <option value="rpm">VESC内蔵RPM制御 [rpm]</option>
+              <option value="speed_pid">速度PID制御 (出力軸rpm)</option>
+              <option value="position_pid">位置PID制御 (出力軸deg)</option>
+              <option value="brake">ブレーキ電流 [A]</option>
             </select>
           </div>
         </div>

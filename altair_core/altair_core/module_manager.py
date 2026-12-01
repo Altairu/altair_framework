@@ -21,6 +21,7 @@ from altair_core.kinematics import ChassisKinematics
 from altair_core.modules import BaseModulePlugin, discover_module_plugins, get_module_plugin_class
 from altair_core.modules.mdd_module import MddModulePlugin
 from altair_core.modules.robomas_module import RobomasModulePlugin
+from altair_core.modules.vesc_module import VescModulePlugin, CAN_PACKET_SET_CURRENT
 
 
 class ModuleManager(Node):
@@ -194,6 +195,18 @@ class ModuleManager(Node):
                             zf.is_rtr = False
                             zf.data = [0] * 8
                             self.can_tx_pub.publish(zf)
+                elif isinstance(plugin, VescModulePlugin):
+                    plugin.stop_immediately()
+                    if plugin.vesc_id is not None:
+                        zf = Frame()
+                        zf.header.stamp = self.get_clock().now().to_msg()
+                        zf.header.frame_id = plugin.can_channel
+                        zf.id = (CAN_PACKET_SET_CURRENT << 8) | (plugin.vesc_id & 0xFF)
+                        zf.dlc = 4
+                        zf.is_extended = True
+                        zf.is_rtr = False
+                        zf.data = [0] * 8
+                        self.can_tx_pub.publish(zf)
             self.get_logger().warn("[E-STOP] 緊急停止信号を受信しました。全MDD/RoboMaster出力を即時停止しました。")
             self.publish_ui_log("[E-STOP] 緊急停止信号を受信しました。")
         else:
@@ -243,6 +256,19 @@ class ModuleManager(Node):
         rm_groups = {}
 
         for plugin in self.module_plugins.values():
+            if isinstance(plugin, VescModulePlugin):
+                if plugin.vesc_id is None:
+                    continue
+                should_send = active_running or (not self.emergency_stopped and plugin.is_manually_active())
+                if should_send:
+                    frame = plugin.build_tx_frame(now_monotonic)
+                    if frame is not None:
+                        frame.header.stamp = self.get_clock().now().to_msg()
+                        frame.header.frame_id = plugin.can_channel
+                        self.can_tx_pub.publish(frame)
+                else:
+                    plugin.output_cmd = 0.0
+                continue
             if isinstance(plugin, RobomasModulePlugin):
                 if plugin.tx_can_id is None:
                     continue
@@ -391,7 +417,7 @@ class ModuleManager(Node):
 
             # 非MDDカスタムプラグインで初期化フレームを持つものがあれば送出
             for plugin in self.module_plugins.values():
-                if isinstance(plugin, RobomasModulePlugin):
+                if isinstance(plugin, (RobomasModulePlugin, VescModulePlugin)):
                     plugin.force_stop = False
                     plugin.reset_pid()
                 elif not isinstance(plugin, MddModulePlugin):

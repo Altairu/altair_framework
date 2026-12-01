@@ -8,6 +8,7 @@ from altair_core.modules.mdd_module import MddClient, MddModulePlugin
 from altair_core.modules.servo_module import ServoClient, ServoModulePlugin
 from altair_core.modules.solenoid_module import SolenoidClient, SolenoidModulePlugin
 from altair_core.modules.robomas_module import RobomasClient, RobomasModulePlugin
+from altair_core.modules.vesc_module import VescClient, VescModulePlugin
 
 
 def discover_module_plugins():
@@ -43,4 +44,6 @@ __all__ = [
     "SolenoidModulePlugin",
     "RobomasClient",
     "RobomasModulePlugin",
+    "VescClient",
+    "VescModulePlugin",
 ]

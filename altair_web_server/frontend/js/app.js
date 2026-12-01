@@ -97,6 +97,9 @@ document.addEventListener("DOMContentLoaded", () => {
     modalRobomasGroup: document.getElementById("modal-robomas-group"),
     modalRobomasModel: document.getElementById("modal-robomas-model"),
     modalRobomasMode: document.getElementById("modal-robomas-mode"),
+    modalVescGroup: document.getElementById("modal-vesc-group"),
+    modalVescModel: document.getElementById("modal-vesc-model"),
+    modalVescMode: document.getElementById("modal-vesc-mode"),
     modalIdLabel: document.getElementById("modal-id-label"),
     modalModuleName: document.getElementById("modal-module-name"),
     modalModuleId: document.getElementById("modal-module-id"),
@@ -202,6 +205,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       case "robomas_feedback":
         updateRobomasCardFeedback(msg.name, data);
+        break;
+      case "vesc_feedback":
+        updateVescCardFeedback(msg.name, data);
         break;
 
       case "sim_state":
@@ -1085,6 +1091,8 @@ document.addEventListener("DOMContentLoaded", () => {
         contentHtml = renderSolenoidCardHtml(mod);
       } else if (mod.type === "robomas") {
         contentHtml = renderRobomasCardHtml(mod);
+      } else if (mod.type === "vesc") {
+        contentHtml = renderVescCardHtml(mod);
       }
 
       const chVal = (mod.can_channel || "").toLowerCase();
@@ -1926,6 +1934,126 @@ document.addEventListener("DOMContentLoaded", () => {
     if (tempEl) tempEl.textContent = `${data.temperature ?? 0}°C / ${data.output_cmd ?? 0}`;
   }
 
+  // --- VESCカードレンダリングヘルパー ---
+  function getVescModeMeta(mode, maxDuty = 0.5, maxCurr = 10.0) {
+    switch (mode) {
+      case "duty":
+        return { unit: "Duty", min: -maxDuty, max: maxDuty, step: 0.01 };
+      case "current":
+        return { unit: "A", min: -maxCurr, max: maxCurr, step: 0.1 };
+      case "brake":
+        return { unit: "A", min: 0, max: maxCurr, step: 0.1 };
+      case "rpm":
+      case "speed_pid":
+        return { unit: "rpm", min: -300, max: 300, step: 1 };
+      case "position_pid":
+        return { unit: "deg", min: -3600, max: 3600, step: 1 };
+      default:
+        return { unit: "Duty", min: -0.5, max: 0.5, step: 0.01 };
+    }
+  }
+
+  function renderVescCardHtml(mod) {
+    const v = mod.vesc || {};
+    const model = v.motor_model || "m2006";
+    const mode = v.control_mode || "duty";
+    const meta = getVescModeMeta(mode, v.max_duty ?? 0.5, v.max_current ?? 10.0);
+
+    return `
+      <div class="mdd-card-meta">
+        <span>VESC ID: ${mod.base_id} / ${model.toUpperCase()} (極対:${v.pole_pairs ?? 7}, 減速:${v.gear_ratio ?? 36.0})</span>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center; margin:8px 0;">
+        <label style="font-size:0.8rem; color:var(--text-secondary);">モード:</label>
+        <select class="form-input vesc-mode-select" data-module="${mod.name}" id="vesc-mode-${mod.name}" style="flex:1; padding:4px 8px; font-size:0.85rem;">
+          <option value="duty" ${mode === "duty" ? "selected" : ""}>Duty</option>
+          <option value="current" ${mode === "current" ? "selected" : ""}>電流 [A]</option>
+          <option value="rpm" ${mode === "rpm" ? "selected" : ""}>VESC RPM [rpm]</option>
+          <option value="speed_pid" ${mode === "speed_pid" ? "selected" : ""}>速度PID [rpm]</option>
+          <option value="position_pid" ${mode === "position_pid" ? "selected" : ""}>位置PID [deg]</option>
+          <option value="brake" ${mode === "brake" ? "selected" : ""}>ブレーキ [A]</option>
+        </select>
+        <button class="btn btn-outline vesc-reset-zero-btn" data-module="${mod.name}" style="padding:4px 8px; font-size:0.78rem;">0°リセット</button>
+      </div>
+      <div class="motor-row" style="margin-bottom:8px;">
+        <div class="motor-header">
+          <span class="motor-label">目標値 (<span id="vesc-unit-${mod.name}">${meta.unit}</span>)</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            <input type="number" class="form-input vesc-target-input" data-module="${mod.name}" id="vesc-input-${mod.name}" value="0" step="${meta.step}" style="width:92px; padding:3px 6px; font-size:0.85rem;">
+            <button class="btn btn-outline vesc-zero-btn" data-module="${mod.name}" style="padding:3px 8px; font-size:0.78rem;">0</button>
+          </div>
+        </div>
+        <div class="motor-controls" style="margin-top:6px;">
+          <input type="range" class="range-vesc" data-module="${mod.name}" id="range-${mod.name}-vesc" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="0" style="flex:1;">
+        </div>
+      </div>
+      <div class="mdd-feedback-grid" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; font-size:0.8rem; background:rgba(0,0,0,0.2); padding:8px; border-radius:6px; margin-bottom:8px;">
+        <div>出力軸速度: <strong id="vesc-fb-spd-${mod.name}">0.0</strong> rpm</div>
+        <div>出力軸角度: <strong id="vesc-fb-ang-${mod.name}">0.0</strong>°</div>
+        <div>電流: <strong id="vesc-fb-cur-${mod.name}">0.0</strong> A</div>
+        <div>Duty: <strong id="vesc-fb-duty-${mod.name}">0.0</strong> %</div>
+        <div>FET/Mot: <strong id="vesc-fb-temp-${mod.name}">0/0</strong> ℃</div>
+        <div>電圧: <strong id="vesc-fb-vin-${mod.name}">0.0</strong> V</div>
+      </div>
+      <details style="font-size:0.82rem; color:var(--text-secondary);">
+        <summary style="cursor:pointer; user-select:none;">詳細設定 (プリセット・極対数・減速比・PIDゲイン・リミット)</summary>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
+          <label>型番 <select class="form-input vesc-param-model" data-module="${mod.name}" style="padding:3px 6px;">
+            <option value="m2006" ${model === "m2006" ? "selected" : ""}>M2006 (36:1)</option>
+            <option value="m3508" ${model === "m3508" ? "selected" : ""}>M3508 (19.203:1)</option>
+            <option value="direct" ${model === "direct" ? "selected" : ""}>直結 (1:1)</option>
+            <option value="custom" ${model === "custom" ? "selected" : ""}>カスタム</option>
+          </select></label>
+          <label>方向 <select class="form-input vesc-param-dir" data-module="${mod.name}" style="padding:3px 6px;">
+            <option value="1" ${(v.direction ?? 1) >= 0 ? "selected" : ""}>正転 (+1)</option>
+            <option value="-1" ${(v.direction ?? 1) < 0 ? "selected" : ""}>逆転 (-1)</option>
+          </select></label>
+          <label>極対数 <input type="number" class="form-input vesc-param-pp" data-module="${mod.name}" value="${v.pole_pairs ?? 7}" step="1" min="1" style="padding:3px 6px;"></label>
+          <label>減速比 <input type="number" class="form-input vesc-param-gr" data-module="${mod.name}" value="${v.gear_ratio ?? 36.0}" step="0.001" style="padding:3px 6px;"></label>
+          <label>速度Kp <input type="number" class="form-input vesc-param-vkp" data-module="${mod.name}" value="${v.vel_kp ?? 0.002}" step="0.0005" style="padding:3px 6px;"></label>
+          <label>速度Ki <input type="number" class="form-input vesc-param-vki" data-module="${mod.name}" value="${v.vel_ki ?? 0}" step="0.0001" style="padding:3px 6px;"></label>
+          <label>速度Kd <input type="number" class="form-input vesc-param-vkd" data-module="${mod.name}" value="${v.vel_kd ?? 0}" step="0.0001" style="padding:3px 6px;"></label>
+          <label>位置Kp <input type="number" class="form-input vesc-param-pkp" data-module="${mod.name}" value="${v.pos_kp ?? 2.0}" step="0.1" style="padding:3px 6px;"></label>
+          <label>位置Ki <input type="number" class="form-input vesc-param-pki" data-module="${mod.name}" value="${v.pos_ki ?? 0}" step="0.01" style="padding:3px 6px;"></label>
+          <label>位置Kd <input type="number" class="form-input vesc-param-pkd" data-module="${mod.name}" value="${v.pos_kd ?? 0}" step="0.01" style="padding:3px 6px;"></label>
+          <label>最大速度[rpm] <input type="number" class="form-input vesc-param-maxspd" data-module="${mod.name}" value="${v.max_speed_rpm ?? 100}" step="10" style="padding:3px 6px;"></label>
+          <label>最大Duty <input type="number" class="form-input vesc-param-maxduty" data-module="${mod.name}" value="${v.max_duty ?? 0.5}" step="0.05" min="0" max="0.95" style="padding:3px 6px;"></label>
+          <label>最大電流[A] <input type="number" class="form-input vesc-param-maxcurr" data-module="${mod.name}" value="${v.max_current ?? 10.0}" step="1" min="0" style="padding:3px 6px;"></label>
+        </div>
+        <button class="btn btn-primary vesc-save-params-btn" data-module="${mod.name}" style="width:100%; margin-top:8px; padding:5px;">設定を保存</button>
+      </details>
+    `;
+  }
+
+  function sendVescCommand(moduleName) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const input = document.getElementById(`vesc-input-${moduleName}`);
+    const modeSel = document.getElementById(`vesc-mode-${moduleName}`);
+    const target = input ? (parseFloat(input.value) || 0) : 0;
+    const mode = modeSel ? modeSel.value : "";
+    state.ws.send(JSON.stringify({
+      type: "vesc_cmd",
+      name: moduleName,
+      target,
+      mode
+    }));
+  }
+
+  function updateVescCardFeedback(name, data) {
+    const spdEl = document.getElementById(`vesc-fb-spd-${name}`);
+    if (spdEl) spdEl.textContent = Number(data.output_rpm ?? 0).toFixed(1);
+    const angEl = document.getElementById(`vesc-fb-ang-${name}`);
+    if (angEl) angEl.textContent = Number(data.angle_deg ?? 0).toFixed(1);
+    const curEl = document.getElementById(`vesc-fb-cur-${name}`);
+    if (curEl) curEl.textContent = Number(data.current_a ?? 0).toFixed(1);
+    const dutyEl = document.getElementById(`vesc-fb-duty-${name}`);
+    if (dutyEl) dutyEl.textContent = Number(data.duty_percent ?? 0).toFixed(1);
+    const tempEl = document.getElementById(`vesc-fb-temp-${name}`);
+    if (tempEl) tempEl.textContent = `${Number(data.temp_fet ?? 0).toFixed(0)}/${Number(data.temp_motor ?? 0).toFixed(0)}`;
+    const vinEl = document.getElementById(`vesc-fb-vin-${name}`);
+    if (vinEl) vinEl.textContent = Number(data.vin ?? 0).toFixed(1);
+  }
+
   // --- 8. WebSocket テレメトリ（フィードバック）のカード反映 ---
   const pendingMddFeedback = new Map();
   let mddFeedbackRafScheduled = false;
@@ -2526,23 +2654,30 @@ document.addEventListener("DOMContentLoaded", () => {
     mdd: { name: "MDD1", base_id: "0x200" },
     servo: { name: "Servo1", base_id: "0x100" },
     solenoid: { name: "SV1", base_id: "0x300" },
-    robomas: { name: "RM1", base_id: "1" }
+    robomas: { name: "RM1", base_id: "1" },
+    vesc: { name: "VESC1", base_id: "0x64" }
   };
   const DEFAULT_MODULE_NAMES = new Set(Object.values(MODULE_TYPE_DEFAULTS).map(d => d.name));
   const DEFAULT_MODULE_IDS = new Set(Object.values(MODULE_TYPE_DEFAULTS).map(d => d.base_id));
 
   function updateModalTypeUi(type) {
     const isRobomas = type === "robomas";
+    const isVesc = type === "vesc";
     if (el.modalRobomasGroup) {
       el.modalRobomasGroup.style.display = isRobomas ? "block" : "none";
+    }
+    if (el.modalVescGroup) {
+      el.modalVescGroup.style.display = isVesc ? "block" : "none";
     }
     if (el.modalIdLabel) {
       el.modalIdLabel.textContent = isRobomas
         ? "Motor ID (1〜8, GM6020は1〜7)"
-        : "Base CAN ID (Hex形式)";
+        : isVesc
+          ? "VESC ID (0x64, 0x65, ...)"
+          : "Base CAN ID (Hex形式)";
     }
     if (el.modalModuleId) {
-      el.modalModuleId.placeholder = isRobomas ? "例: 1" : "例: 0x200";
+      el.modalModuleId.placeholder = isRobomas ? "例: 1" : isVesc ? "例: 0x64" : "例: 0x200";
     }
   }
 
@@ -2703,6 +2838,22 @@ document.addEventListener("DOMContentLoaded", () => {
           pos_kp: 3.0, pos_ki: 0.0, pos_kd: 0.0,
           max_speed_rpm: 300.0,
           max_output: rmModel === "gm6020" && rmMode !== "current" ? 25000.0 : 10000.0,
+          direction: 1
+        };
+      } else if (type === "vesc") {
+        const vModel = el.modalVescModel ? el.modalVescModel.value : "m2006";
+        const vMode = el.modalVescMode ? el.modalVescMode.value : "duty";
+        const gearRatio = vModel === "m3508" ? 19.203 : (vModel === "direct" ? 1.0 : 36.0);
+        newMod.vesc = {
+          motor_model: vModel,
+          pole_pairs: 7,
+          gear_ratio: gearRatio,
+          control_mode: vMode,
+          vel_kp: 0.002, vel_ki: 0.0, vel_kd: 0.0,
+          pos_kp: 2.0, pos_ki: 0.0, pos_kd: 0.0,
+          max_speed_rpm: 100.0,
+          max_duty: 0.5,
+          max_current: 10.0,
           direction: 1
         };
       }

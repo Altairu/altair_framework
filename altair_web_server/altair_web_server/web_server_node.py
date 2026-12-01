@@ -36,6 +36,8 @@ from altair_interfaces.msg import (
     SolenoidCommand,
     RobomasCommand,
     RobomasFeedback,
+    VescCommand,
+    VescFeedback,
 )
 from altair_interfaces.srv import ConnectCan, ConnectEthCan, GetAvailablePorts, TriggerControl, StartBehavior
 from std_srvs.srv import Trigger
@@ -177,6 +179,17 @@ class WebServerROSNode(Node):
                             self.make_robomas_feedback_callback(name), 10,
                             callback_group=self.callback_group
                         )
+                elif module['type'] == 'vesc':
+                    name = module['name']
+                    topic = f"/altair/{name}/feedback"
+
+                    if topic not in self.mdd_feedbacks:
+                        self.get_logger().info(f"[WebNode] VESCフィードバック購読を開始: {topic}")
+                        self.mdd_feedbacks[topic] = self.create_subscription(
+                            VescFeedback, topic,
+                            self.make_vesc_feedback_callback(name), 10,
+                            callback_group=self.callback_group
+                        )
         except Exception as e:
             self.get_logger().error(f"MDDトピック同期失敗: {str(e)}")
 
@@ -201,6 +214,38 @@ class WebServerROSNode(Node):
             )
         return callback
 
+    def make_vesc_feedback_callback(self, name):
+        def callback(msg):
+            if not manager.active_connections:
+                return
+            telemetry_data = {
+                "type": "vesc_feedback",
+                "name": name,
+                "data": {
+                    "erpm": int(msg.erpm),
+                    "motor_rpm": float(msg.motor_rpm),
+                    "output_rpm": float(msg.output_rpm),
+                    "raw_angle_deg": float(msg.raw_angle_deg),
+                    "motor_angle_deg": float(msg.motor_angle_deg),
+                    "angle_deg": float(msg.angle_deg),
+                    "current_a": float(msg.current_a),
+                    "current_in_a": float(msg.current_in_a),
+                    "duty_percent": float(msg.duty_percent),
+                    "temp_fet": float(msg.temp_fet),
+                    "temp_motor": float(msg.temp_motor),
+                    "tacho": int(msg.tacho),
+                    "vin": float(msg.vin),
+                    "output_cmd": float(msg.output_cmd),
+                    "target": float(msg.target),
+                    "control_mode": str(msg.control_mode),
+                }
+            }
+            asyncio.run_coroutine_threadsafe(
+                manager.broadcast(telemetry_data),
+                self.loop
+            )
+        return callback
+
     def make_robomas_feedback_callback(self, name):
         def callback(msg):
             if not manager.active_connections:
@@ -217,6 +262,38 @@ class WebServerROSNode(Node):
                     "current_a": float(msg.current_a),
                     "temperature": int(msg.temperature),
                     "output_cmd": int(msg.output_cmd),
+                    "target": float(msg.target),
+                    "control_mode": str(msg.control_mode),
+                }
+            }
+            asyncio.run_coroutine_threadsafe(
+                manager.broadcast(telemetry_data),
+                self.loop
+            )
+        return callback
+
+    def make_vesc_feedback_callback(self, name):
+        def callback(msg):
+            if not manager.active_connections:
+                return
+            telemetry_data = {
+                "type": "vesc_feedback",
+                "name": name,
+                "data": {
+                    "erpm": int(msg.erpm),
+                    "motor_rpm": float(msg.motor_rpm),
+                    "output_rpm": float(msg.output_rpm),
+                    "raw_angle_deg": float(msg.raw_angle_deg),
+                    "motor_angle_deg": float(msg.motor_angle_deg),
+                    "angle_deg": float(msg.angle_deg),
+                    "current_a": float(msg.current_a),
+                    "current_in_a": float(msg.current_in_a),
+                    "duty_percent": float(msg.duty_percent),
+                    "temp_fet": float(msg.temp_fet),
+                    "temp_motor": float(msg.temp_motor),
+                    "tacho": int(msg.tacho),
+                    "vin": float(msg.vin),
+                    "output_cmd": float(msg.output_cmd),
                     "target": float(msg.target),
                     "control_mode": str(msg.control_mode),
                 }
@@ -315,6 +392,17 @@ class WebServerROSNode(Node):
             self.publishers_dict[topic] = self.create_publisher(RobomasCommand, topic, 10)
 
         msg = RobomasCommand()
+        msg.target = float(target)
+        msg.mode = str(mode or "")
+        msg.reset_zero = bool(reset_zero)
+        self.publishers_dict[topic].publish(msg)
+
+    def publish_vesc_cmd(self, name, target=0.0, mode="", reset_zero=False):
+        topic = f"/altair/{name}/cmd"
+        if topic not in self.publishers_dict:
+            self.publishers_dict[topic] = self.create_publisher(VescCommand, topic, 10)
+
+        msg = VescCommand()
         msg.target = float(target)
         msg.mode = str(mode or "")
         msg.reset_zero = bool(reset_zero)
@@ -949,6 +1037,15 @@ async def websocket_endpoint(websocket: WebSocket):
                 )
             elif msg_type == "robomas_reset_zero":
                 ros_node.publish_robomas_cmd(name, target=0.0, mode="", reset_zero=True)
+            elif msg_type == "vesc_cmd":
+                ros_node.publish_vesc_cmd(
+                    name,
+                    target=msg.get("target", 0.0),
+                    mode=msg.get("mode", ""),
+                    reset_zero=False
+                )
+            elif msg_type == "vesc_reset_zero":
+                ros_node.publish_vesc_cmd(name, target=0.0, mode="", reset_zero=True)
             elif msg_type == "raw_can_tx":
                 ros_node.publish_raw_can_tx(
                     msg.get("id"),

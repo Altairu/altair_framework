@@ -21,6 +21,7 @@ from altair_core.modules import (
     ServoClient,
     SolenoidClient,
     RobomasClient,
+    VescClient,
     discover_module_plugins,
     get_module_plugin_class,
 )
