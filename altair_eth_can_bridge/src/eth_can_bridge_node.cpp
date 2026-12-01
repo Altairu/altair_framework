@@ -111,11 +111,13 @@ private:
   // 送信キュー要素
   struct PendingTxItem
   {
-    uint16_t can_id;
+    uint32_t can_id;
+    bool is_extended;
     bool send_can1;
     bool send_can2;
     bool is_config_frame;
-    uint8_t payload[20];
+    uint8_t payload[30];
+    size_t payload_len;
   };
 
   // STM32 LANtoCAN 60Bパケット内のハードウェアCAN診断情報 (CanDebug構造体: 17バイト)
@@ -195,9 +197,15 @@ private:
     PendingTxItem item{};
     std::memset(item.payload, 0, sizeof(item.payload));
 
-    uint16_t standard_id = static_cast<uint16_t>(msg->id & 0x7FF);
-    if (standard_id == 0) {
-      return;
+    uint32_t raw_id = msg->id;
+    bool is_ext = msg->is_extended;
+    if (!is_ext) {
+      raw_id &= 0x7FFU;
+      if (raw_id == 0) {
+        return;
+      }
+    } else {
+      raw_id &= 0x1FFFFFFFU;
     }
     uint8_t dlc = msg->dlc > 8 ? 8 : msg->dlc;
 
@@ -226,21 +234,45 @@ private:
     }
 
     if (send_can1) {
-      item.payload[0] = static_cast<uint8_t>((standard_id >> 8) & 0xFF);
-      item.payload[1] = static_cast<uint8_t>(standard_id & 0xFF);
+      if (is_ext) {
+        item.payload[0] = static_cast<uint8_t>((dlc & 0x0F) << 4);
+        item.payload[1] = 0;
+        item.payload[20] = 0xEE;
+        item.payload[21] |= 0x01;
+        item.payload[22] = static_cast<uint8_t>((raw_id >> 24) & 0xFF);
+        item.payload[23] = static_cast<uint8_t>((raw_id >> 16) & 0xFF);
+        item.payload[24] = static_cast<uint8_t>((raw_id >> 8) & 0xFF);
+        item.payload[25] = static_cast<uint8_t>(raw_id & 0xFF);
+      } else {
+        item.payload[0] = static_cast<uint8_t>((raw_id >> 8) & 0xFF);
+        item.payload[1] = static_cast<uint8_t>(raw_id & 0xFF);
+      }
       for (size_t i = 0; i < dlc; ++i) {
         item.payload[2 + i] = msg->data[i];
       }
     }
     if (send_can2) {
-      item.payload[10] = static_cast<uint8_t>((standard_id >> 8) & 0xFF);
-      item.payload[11] = static_cast<uint8_t>(standard_id & 0xFF);
+      if (is_ext) {
+        item.payload[10] = static_cast<uint8_t>((dlc & 0x0F) << 4);
+        item.payload[11] = 0;
+        item.payload[20] = 0xEE;
+        item.payload[21] |= 0x02;
+        item.payload[26] = static_cast<uint8_t>((raw_id >> 24) & 0xFF);
+        item.payload[27] = static_cast<uint8_t>((raw_id >> 16) & 0xFF);
+        item.payload[28] = static_cast<uint8_t>((raw_id >> 8) & 0xFF);
+        item.payload[29] = static_cast<uint8_t>(raw_id & 0xFF);
+      } else {
+        item.payload[10] = static_cast<uint8_t>((raw_id >> 8) & 0xFF);
+        item.payload[11] = static_cast<uint8_t>(raw_id & 0xFF);
+      }
       for (size_t i = 0; i < dlc; ++i) {
         item.payload[12 + i] = msg->data[i];
       }
     }
 
-    item.can_id = standard_id;
+    item.can_id = raw_id;
+    item.is_extended = is_ext;
+    item.payload_len = is_ext ? 30 : 20;
     item.send_can1 = send_can1;
     item.send_can2 = send_can2;
     item.is_config_frame = is_config_can_id(standard_id);
@@ -300,7 +332,7 @@ private:
     uint8_t rx_buffer[ANALYZER_RX_SIZE];
     size_t buffer_filled = 0;
 
-    uint16_t last_rx_id[2] = {0, 0};
+    uint32_t last_rx_id[2] = {0, 0};
     uint8_t last_rx_data[2][8] = {{0}, {0}};
     auto last_rx_publish_time0 = std::chrono::steady_clock::now() - 100ms;
     auto last_rx_publish_time1 = std::chrono::steady_clock::now() - 100ms;
@@ -397,11 +429,17 @@ private:
 
             // モジュール単位で CAN1 / CAN2 を個別に割り当てた場合でもフィードバックを受信できるよう、
             // 60B パケットに含まれる CAN1 (0..9) と CAN2 (10..19) の両方を常に確認する
-            // 1. CAN1 受信フレームの復元 (オフセット 0..9)
+            // 1. CAN1 受信フレームの復元 (オフセット 0..9 + 拡張ID 20..22)
             {
-              uint16_t can1_id = static_cast<uint16_t>(
-                ((static_cast<uint16_t>(rx_buffer[0]) << 8) | rx_buffer[1]) & 0x7FF);
-              if (can1_id != 0) {
+              bool can1_ext = (rx_buffer[20] & 0x80) != 0;
+              uint32_t can1_id = can1_ext
+                ? ((static_cast<uint32_t>(rx_buffer[20] & 0x1F) << 24) |
+                   (static_cast<uint32_t>(rx_buffer[21]) << 16) |
+                   (static_cast<uint32_t>(rx_buffer[22]) << 8) |
+                   static_cast<uint32_t>(rx_buffer[1]))
+                : static_cast<uint32_t>(
+                    ((static_cast<uint16_t>(rx_buffer[0]) << 8) | rx_buffer[1]) & 0x7FF);
+              if (can1_id != 0 || can1_ext) {
                 bool changed = (can1_id != last_rx_id[0]) ||
                   (std::memcmp(rx_buffer + 2, last_rx_data[0], 8) != 0);
                 double elapsed_ms = std::chrono::duration<double, std::milli>(
@@ -417,7 +455,7 @@ private:
                   frame_msg->header.stamp = this->now();
                   frame_msg->header.frame_id = "can1";
                   frame_msg->id = can1_id;
-                  frame_msg->is_extended = false;
+                  frame_msg->is_extended = can1_ext;
                   frame_msg->is_rtr = false;
                   frame_msg->is_error = false;
                   frame_msg->dlc = 8;
@@ -428,11 +466,17 @@ private:
               }
             }
 
-            // 2. CAN2 受信フレームの復元 (オフセット 10..19)
+            // 2. CAN2 受信フレームの復元 (オフセット 10..19 + 拡張ID 40..42)
             {
-              uint16_t can2_id = static_cast<uint16_t>(
-                ((static_cast<uint16_t>(rx_buffer[10]) << 8) | rx_buffer[11]) & 0x7FF);
-              if (can2_id != 0) {
+              bool can2_ext = (rx_buffer[40] & 0x80) != 0;
+              uint32_t can2_id = can2_ext
+                ? ((static_cast<uint32_t>(rx_buffer[40] & 0x1F) << 24) |
+                   (static_cast<uint32_t>(rx_buffer[41]) << 16) |
+                   (static_cast<uint32_t>(rx_buffer[42]) << 8) |
+                   static_cast<uint32_t>(rx_buffer[11]))
+                : static_cast<uint32_t>(
+                    ((static_cast<uint16_t>(rx_buffer[10]) << 8) | rx_buffer[11]) & 0x7FF);
+              if (can2_id != 0 || can2_ext) {
                 bool changed = (can2_id != last_rx_id[1]) ||
                   (std::memcmp(rx_buffer + 12, last_rx_data[1], 8) != 0);
                 double elapsed_ms = std::chrono::duration<double, std::milli>(
@@ -446,7 +490,7 @@ private:
                   frame_msg->header.stamp = this->now();
                   frame_msg->header.frame_id = "can2";
                   frame_msg->id = can2_id;
-                  frame_msg->is_extended = false;
+                  frame_msg->is_extended = can2_ext;
                   frame_msg->is_rtr = false;
                   frame_msg->is_error = false;
                   frame_msg->dlc = 8;
@@ -472,7 +516,8 @@ private:
         continue;
       }
 
-      uint8_t tx_payload[ANALYZER_TX_SIZE];
+      uint8_t tx_payload[30];
+      size_t item_payload_len = ANALYZER_TX_SIZE;
       bool is_config_tx = false;
       bool should_send_wire = false;
 
@@ -489,7 +534,8 @@ private:
           if (!id_switch_hold) {
             PendingTxItem item = tx_queue_.front();
             tx_queue_.pop_front();
-            std::memcpy(tx_payload, item.payload, ANALYZER_TX_SIZE);
+            item_payload_len = (item.payload_len == 30) ? 30 : ANALYZER_TX_SIZE;
+            std::memcpy(tx_payload, item.payload, item_payload_len);
             is_config_tx = item.is_config_frame;
             if (item.is_config_frame) {
               has_last_sent_config_id = true;
@@ -517,7 +563,7 @@ private:
         {
           std::lock_guard<std::mutex> lock(socket_mutex_);
           if (is_connected_ && sock_ == current_sock) {
-            bytes_sent = send(current_sock, tx_payload, ANALYZER_TX_SIZE, MSG_NOSIGNAL);
+            bytes_sent = send(current_sock, tx_payload, item_payload_len, MSG_NOSIGNAL);
           }
         }
 

@@ -1849,6 +1849,104 @@ document.addEventListener("DOMContentLoaded", () => {
             appendTerminalLog(el.behaviorTerminal, `[ERROR] 設定保存失敗: ${err}`, "error-msg");
           }
         });
+      } else if (mod.type === "vesc") {
+        const rangeEl = document.getElementById(`range-${mod.name}-vesc`);
+        const numInput = document.getElementById(`vesc-input-${mod.name}`);
+        const zeroBtn = document.querySelector(`.vesc-zero-btn[data-module="${mod.name}"]`);
+        const resetZeroBtn = document.querySelector(`.vesc-reset-zero-btn[data-module="${mod.name}"]`);
+        const modeSel = document.getElementById(`vesc-mode-${mod.name}`);
+        const modelSel = document.querySelector(`.vesc-param-model[data-module="${mod.name}"]`);
+        const saveBtn = document.querySelector(`.vesc-save-params-btn[data-module="${mod.name}"]`);
+
+        if (rangeEl && numInput) {
+          rangeEl.addEventListener("input", () => {
+            numInput.value = rangeEl.value;
+            sendVescCommand(mod.name);
+          });
+          numInput.addEventListener("change", () => {
+            const v = parseFloat(numInput.value) || 0;
+            rangeEl.value = Math.max(parseFloat(rangeEl.min), Math.min(parseFloat(rangeEl.max), v));
+            sendVescCommand(mod.name);
+          });
+        }
+        if (zeroBtn && rangeEl && numInput) {
+          zeroBtn.addEventListener("click", () => {
+            rangeEl.value = 0;
+            numInput.value = 0;
+            sendVescCommand(mod.name);
+          });
+        }
+        if (resetZeroBtn) {
+          resetZeroBtn.addEventListener("click", () => {
+            if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+              state.ws.send(JSON.stringify({ type: "vesc_reset_zero", name: mod.name }));
+            }
+          });
+        }
+        if (modeSel && rangeEl && numInput) {
+          modeSel.addEventListener("change", () => {
+            const newMode = modeSel.value;
+            if (!mod.vesc) mod.vesc = {};
+            mod.vesc.control_mode = newMode;
+            const meta = getVescModeMeta(newMode, mod.vesc.max_duty ?? 0.5, mod.vesc.max_current ?? 10.0);
+            rangeEl.min = meta.min;
+            rangeEl.max = meta.max;
+            rangeEl.step = meta.step;
+            rangeEl.value = 0;
+            numInput.step = meta.step;
+            numInput.value = 0;
+            const unitEl = document.getElementById(`vesc-unit-${mod.name}`);
+            if (unitEl) unitEl.textContent = meta.unit;
+            sendVescCommand(mod.name);
+          });
+        }
+        if (modelSel) {
+          modelSel.addEventListener("change", () => {
+            const ppInput = document.querySelector(`.vesc-param-pp[data-module="${mod.name}"]`);
+            const grInput = document.querySelector(`.vesc-param-gr[data-module="${mod.name}"]`);
+            if (modelSel.value === "m2006") {
+              if (ppInput) ppInput.value = 7;
+              if (grInput) grInput.value = 36.0;
+            } else if (modelSel.value === "m3508") {
+              if (ppInput) ppInput.value = 7;
+              if (grInput) grInput.value = 19.203;
+            } else if (modelSel.value === "direct") {
+              if (ppInput) ppInput.value = 7;
+              if (grInput) grInput.value = 1.0;
+            }
+          });
+        }
+        if (saveBtn) {
+          saveBtn.addEventListener("click", async () => {
+            if (!mod.vesc) mod.vesc = {};
+            mod.vesc.motor_model = modelSel ? modelSel.value : (mod.vesc.motor_model || "m2006");
+            mod.vesc.direction = parseInt(document.querySelector(`.vesc-param-dir[data-module="${mod.name}"]`).value, 10) || 1;
+            mod.vesc.control_mode = modeSel ? modeSel.value : (mod.vesc.control_mode || "duty");
+            mod.vesc.pole_pairs = parseInt(document.querySelector(`.vesc-param-pp[data-module="${mod.name}"]`).value, 10) || 7;
+            mod.vesc.gear_ratio = parseFloat(document.querySelector(`.vesc-param-gr[data-module="${mod.name}"]`).value) || 36.0;
+            mod.vesc.vel_kp = parseFloat(document.querySelector(`.vesc-param-vkp[data-module="${mod.name}"]`).value) || 0;
+            mod.vesc.vel_ki = parseFloat(document.querySelector(`.vesc-param-vki[data-module="${mod.name}"]`).value) || 0;
+            mod.vesc.vel_kd = parseFloat(document.querySelector(`.vesc-param-vkd[data-module="${mod.name}"]`).value) || 0;
+            mod.vesc.pos_kp = parseFloat(document.querySelector(`.vesc-param-pkp[data-module="${mod.name}"]`).value) || 0;
+            mod.vesc.pos_ki = parseFloat(document.querySelector(`.vesc-param-pki[data-module="${mod.name}"]`).value) || 0;
+            mod.vesc.pos_kd = parseFloat(document.querySelector(`.vesc-param-pkd[data-module="${mod.name}"]`).value) || 0;
+            mod.vesc.max_speed_rpm = parseFloat(document.querySelector(`.vesc-param-maxspd[data-module="${mod.name}"]`).value) || 100;
+            mod.vesc.max_duty = parseFloat(document.querySelector(`.vesc-param-maxduty[data-module="${mod.name}"]`).value) || 0.5;
+            mod.vesc.max_current = parseFloat(document.querySelector(`.vesc-param-maxcurr[data-module="${mod.name}"]`).value) || 10.0;
+            try {
+              const res = await fetch("/api/config/update", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(state.config)
+              });
+              const data = await res.json();
+              appendTerminalLog(el.behaviorTerminal, `[SYSTEM] ${mod.name} のVESC設定を保存しました: ${data.message}`);
+              await loadConfigAndRender();
+            } catch (err) {
+              appendTerminalLog(el.behaviorTerminal, `[ERROR] 設定保存失敗: ${err}`, "error-msg");
+            }
+          });
+        }
       }
     }
   }
@@ -2908,6 +3006,14 @@ document.addEventListener("DOMContentLoaded", () => {
         if (state.ws && state.ws.readyState === WebSocket.OPEN) {
           state.ws.send(JSON.stringify({ type: "robomas_cmd", name: mod.name, target: 0, mode: "current" }));
         }
+      } else if (mod.type === "vesc") {
+        const slider = document.getElementById(`range-${mod.name}-vesc`);
+        const numInput = document.getElementById(`vesc-input-${mod.name}`);
+        if (slider) slider.value = 0;
+        if (numInput) numInput.value = 0;
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          state.ws.send(JSON.stringify({ type: "vesc_cmd", name: mod.name, target: 0, mode: "current" }));
+        }
       }
     });
 
@@ -3141,6 +3247,68 @@ document.addEventListener("DOMContentLoaded", () => {
       this.setOutput(true, "Number");
       this.setColour(160);
       this.setTooltip("RoboMasterモーターのフィードバック値を取得します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['vesc_move'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("VESC:")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('vesc')), "NAME")
+        .appendField("を")
+        .appendField(new Blockly.FieldDropdown([
+          ["Duty (-0.95〜0.95)", "duty"],
+          ["電流 (A)", "current"],
+          ["VESC RPM (出力軸rpm)", "rpm"],
+          ["速度PID (出力軸rpm)", "speed_pid"],
+          ["位置PID (出力軸deg)", "position_pid"],
+          ["ブレーキ電流 (A)", "brake"]
+        ]), "MODE");
+      this.appendValueInput("TARGET")
+        .setCheck("Number")
+        .appendField("目標値");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(200);
+      this.setTooltip("VESCモーターに目標値(Duty/電流/RPM/速度PID/位置PID/ブレーキ)を送信します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['vesc_reset_zero'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("VESC:")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('vesc')), "NAME")
+        .appendField("の現在角度を 0° にリセット");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(200);
+      this.setTooltip("VESCモーターの累積角度を0°にリセットします。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['vesc_feedback_val'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("VESC:")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('vesc')), "NAME")
+        .appendField("の")
+        .appendField(new Blockly.FieldDropdown([
+          ["出力軸角度 (deg)", "angle_deg"],
+          ["出力軸速度 (rpm)", "output_rpm"],
+          ["モーター速度 (rpm)", "motor_rpm"],
+          ["電流 (A)", "current_a"],
+          ["Duty (%)", "duty_percent"],
+          ["FET温度 (℃)", "temp_fet"],
+          ["モーター温度 (℃)", "temp_motor"],
+          ["電源電圧 (V)", "vin"]
+        ]), "FIELD");
+      this.setOutput(true, "Number");
+      this.setColour(200);
+      this.setTooltip("VESCモーターのフィードバック値を取得します。");
       this.setHelpUrl("");
     }
   };
@@ -3586,6 +3754,28 @@ document.addEventListener("DOMContentLoaded", () => {
     return [`self.get_module("${name}").get_feedback().${field}`, getAtomicOrder()];
   });
 
+  registerGenerator('vesc_move', function (block, generator) {
+    const gen = generator || pyGen;
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const mode = block.getFieldValue('MODE') || 'duty';
+    const target = gen.valueToCode(block, 'TARGET', getAtomicOrder()) || '0';
+    return `self.get_module("${name}").set_target(${target}, mode="${mode}")\n`;
+  });
+
+  registerGenerator('vesc_reset_zero', function (block) {
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    return `self.get_module("${name}").reset_zero()\n`;
+  });
+
+  registerGenerator('vesc_feedback_val', function (block) {
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return ['0.0', getAtomicOrder()];
+    const field = block.getFieldValue('FIELD') || 'angle_deg';
+    return [`self.get_module("${name}").get_feedback().${field}`, getAtomicOrder()];
+  });
+
   function sanitizeCanIdLiteral(raw) {
     const cleaned = String(raw || "0x400").trim().replace(/[^0-9a-fA-FxX]/g, "");
     return JSON.stringify(cleaned || "0x400");
@@ -3906,6 +4096,13 @@ if __name__ == '__main__':
         </block>
         <block type="robomas_reset_zero"></block>
         <block type="robomas_feedback_val"></block>
+      </category>
+      <category name="VESC" colour="200">
+        <block type="vesc_move">
+          <value name="TARGET"><block type="math_number"><field name="NUM">0</field></block></value>
+        </block>
+        <block type="vesc_reset_zero"></block>
+        <block type="vesc_feedback_val"></block>
       </category>
       <category name="汎用 CAN" colour="195">
         <block type="can_read_value"></block>
