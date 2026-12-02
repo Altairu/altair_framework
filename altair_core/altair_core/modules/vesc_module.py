@@ -136,6 +136,7 @@ class VescModulePlugin(BaseModulePlugin):
         self.pos_kd = float(v_cfg.get("pos_kd", 0.0))
         self.max_speed_rpm = float(v_cfg.get("max_speed_rpm", 100.0))
         self.max_duty = max(0.0, min(0.95, abs(float(v_cfg.get("max_duty", 0.5)))))
+        self.duty_ramp_rate = float(v_cfg.get("duty_ramp_rate", 1.5))
         self.max_current = max(0.0, abs(float(v_cfg.get("max_current", 10.0))))
         self.direction = -1.0 if int(v_cfg.get("direction", 1)) < 0 else 1.0
 
@@ -144,6 +145,7 @@ class VescModulePlugin(BaseModulePlugin):
         self.target = 0.0
         self.mode_override = ""
         self.force_stop = False
+        self.current_duty = 0.0
 
         # 無限回転用の累積角度管理 (Status 4 電気角ベース [deg])
         self.prev_raw_angle: Optional[float] = None
@@ -187,11 +189,13 @@ class VescModulePlugin(BaseModulePlugin):
         self.pos_integral = 0.0
         self.pos_prev_error = 0.0
         self.last_pid_time = None
+        self.current_duty = 0.0
 
     def stop_immediately(self):
         self.force_stop = True
         self.target = 0.0
         self.output_cmd = 0.0
+        self.current_duty = 0.0
         self.reset_pid()
 
     def _on_cmd(self, msg: VescCommand):
@@ -231,6 +235,7 @@ class VescModulePlugin(BaseModulePlugin):
         self.last_pid_time = now_monotonic
 
         if self.force_stop:
+            self.current_duty = 0.0
             self.output_cmd = 0.0
             cmd_id = CAN_PACKET_SET_CURRENT
             raw_val = 0
@@ -311,6 +316,20 @@ class VescModulePlugin(BaseModulePlugin):
                 cmd_id = CAN_PACKET_SET_CURRENT
                 raw_val = 0
                 self.output_cmd = 0.0
+
+        if not self.force_stop:
+            if cmd_id == CAN_PACKET_SET_DUTY:
+                if self.duty_ramp_rate > 0.0:
+                    max_step = self.duty_ramp_rate * dt
+                    delta = max(-max_step, min(max_step, self.output_cmd - self.current_duty))
+                    ramped = self.current_duty + delta
+                else:
+                    ramped = self.output_cmd
+                self.current_duty = ramped
+                raw_val = int(round(ramped * 100000.0))
+                self.output_cmd = ramped
+            else:
+                self.current_duty = 0.0
 
         frame = Frame()
         frame.id = ((cmd_id & 0xFF) << 8) | (self.vesc_id & 0xFF)
