@@ -222,7 +222,7 @@ class VescModulePlugin(BaseModulePlugin):
         mode = self.mode_override if self.mode_override else self.control_mode
         if mode == "position_pid" and abs(self.angle_deg) > 0.5:
             return True
-        return abs(self.target) > 0.0001
+        return abs(self.target) > 0.0001 or abs(self.current_duty) > 0.0001
 
     def build_tx_frame(self, now_monotonic: float) -> Optional[Frame]:
         if self.vesc_id is None:
