@@ -1849,7 +1849,8 @@ document.addEventListener("DOMContentLoaded", () => {
             appendTerminalLog(el.behaviorTerminal, `[ERROR] 設定保存失敗: ${err}`, "error-msg");
           }
         });
-      } else if (mod.type === "vesc") {
+      }
+    } else if (mod.type === "vesc") {
         const rangeEl = document.getElementById(`range-${mod.name}-vesc`);
         const numInput = document.getElementById(`vesc-input-${mod.name}`);
         const zeroBtn = document.querySelector(`.vesc-zero-btn[data-module="${mod.name}"]`);
@@ -1861,19 +1862,25 @@ document.addEventListener("DOMContentLoaded", () => {
         if (rangeEl && numInput) {
           rangeEl.addEventListener("input", () => {
             numInput.value = rangeEl.value;
-            sendVescCommand(mod.name);
+            if (state.moduleSendToggles[mod.name]) {
+              sendVescCommand(mod.name);
+            }
           });
           numInput.addEventListener("change", () => {
             const v = parseFloat(numInput.value) || 0;
             rangeEl.value = Math.max(parseFloat(rangeEl.min), Math.min(parseFloat(rangeEl.max), v));
-            sendVescCommand(mod.name);
+            if (state.moduleSendToggles[mod.name]) {
+              sendVescCommand(mod.name);
+            }
           });
         }
         if (zeroBtn && rangeEl && numInput) {
           zeroBtn.addEventListener("click", () => {
             rangeEl.value = 0;
             numInput.value = 0;
-            sendVescCommand(mod.name);
+            if (state.moduleSendToggles[mod.name]) {
+              sendVescCommand(mod.name);
+            }
           });
         }
         if (resetZeroBtn) {
@@ -1897,7 +1904,9 @@ document.addEventListener("DOMContentLoaded", () => {
             numInput.value = 0;
             const unitEl = document.getElementById(`vesc-unit-${mod.name}`);
             if (unitEl) unitEl.textContent = meta.unit;
-            sendVescCommand(mod.name);
+            if (state.moduleSendToggles[mod.name]) {
+              sendVescCommand(mod.name);
+            }
           });
         }
         if (modelSel) {
@@ -1947,7 +1956,6 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           });
         }
-      }
     }
   }
 
