@@ -117,7 +117,7 @@ docker compose up --build
 ### リポジトリのビルド
 ワークスペースのトップでビルドスクリプトを実行します。
 ```bash
-chmod +x build.sh run_standalone.sh run_nuc.sh run_operator.sh
+chmod +x build.sh run_standalone.sh run_nuc.sh run_operator.sh run_rviz.sh
 chmod +x altair_can_bridge/scripts/setup_slcan.sh
 
 # ビルドの実行
