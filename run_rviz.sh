@@ -6,8 +6,16 @@
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 cd "$SCRIPT_DIR"
 
-if [ -f "/opt/ros/humble/setup.bash" ]; then
-    source /opt/ros/humble/setup.bash
+if [ -n "${ROS_DISTRO:-}" ] && [ -f "/opt/ros/${ROS_DISTRO}/setup.bash" ]; then
+    source "/opt/ros/${ROS_DISTRO}/setup.bash"
+else
+    for _distro in lyrical jazzy humble; do
+        if [ -f "/opt/ros/${_distro}/setup.bash" ]; then
+            source "/opt/ros/${_distro}/setup.bash"
+            break
+        fi
+    done
+    unset _distro
 fi
 if [ -f "install/setup.bash" ]; then
     source install/setup.bash

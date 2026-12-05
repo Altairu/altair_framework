@@ -1101,6 +1101,7 @@ def main(args=None):
     rclpy.init(args=args)
 
     loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
 
     global ros_node
     ros_node = WebServerROSNode(loop)
@@ -1150,7 +1151,8 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
-        rclpy.shutdown()
+        rclpy.try_shutdown()
+        loop.close()
 
 
 if __name__ == '__main__':

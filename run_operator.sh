@@ -26,8 +26,16 @@ if [ "$SHOULD_BUILD" -eq 1 ]; then
     fi
 fi
 
-if [ -f "/opt/ros/humble/setup.bash" ]; then
-    source /opt/ros/humble/setup.bash
+if [ -n "${ROS_DISTRO:-}" ] && [ -f "/opt/ros/${ROS_DISTRO}/setup.bash" ]; then
+    source "/opt/ros/${ROS_DISTRO}/setup.bash"
+else
+    for _distro in lyrical jazzy humble; do
+        if [ -f "/opt/ros/${_distro}/setup.bash" ]; then
+            source "/opt/ros/${_distro}/setup.bash"
+            break
+        fi
+    done
+    unset _distro
 fi
 source install/setup.bash
 
