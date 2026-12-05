@@ -231,7 +231,7 @@ def main(args=None):
         # 終了時に必ずプロセスを殺す
         node.stop_current_behavior()
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()
 
 if __name__ == '__main__':
     main()

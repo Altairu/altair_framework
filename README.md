@@ -89,14 +89,30 @@ altair_framework/
 
 ## 前提条件と導入手順
 
-本パッケージは、Ubuntu 22.04 + ROS 2 Humble 環境での動作を確認しています。
+本パッケージは以下の環境での両対応を行っています。
+
+* ROS 2 Lyrical Luth（Ubuntu 26.04 LTS / 推奨）
+* ROS 2 Humble（Ubuntu 22.04 LTS / 2027年5月の EOL まで両対応、2026/12/05時点移行前スナップショットはタグ `v1.0.0-humble`）
 
 ### 依存パッケージのインストール
+
+Ubuntu 26.04（Python 3.14 / PEP 668）環境ではシステム Python への直接 `pip install` が制限されるため、FastAPI 等の依存導入には `apt` または `venv --system-site-packages` の利用を推奨します。
+
 ```bash
 sudo apt update
-sudo apt install ros-humble-can-msgs python3-colcon-common-extensions
-pip install fastapi uvicorn websockets
+sudo apt install ros-${ROS_DISTRO}-can-msgs python3-colcon-common-extensions \
+  python3-fastapi python3-uvicorn python3-pydantic python3-websockets
 ```
+
+### Docker による動作確認（移行期向け）
+
+ホスト環境を変更せずに ROS 2 Lyrical Luth 環境で `--sim` モードを動作確認する場合は、Docker Compose を利用できます。
+
+```bash
+docker compose up --build
+```
+
+`docker-compose.yml` では `ROS_DOMAIN_ID` の既定値を `42` に設定しており、LAN 上の既存 Humble 環境（`ROS_DOMAIN_ID=0`）と通信が混線しないよう分離されています。必要に応じて環境変数 `ROS_DOMAIN_ID` で変更してください。
 
 ### リポジトリのビルド
 ワークスペースのトップでビルドスクリプトを実行します。
@@ -236,20 +252,27 @@ from std_msgs.msg import Float32
 from can_msgs.msg import Frame
 from altair_core.modules.base_module import BaseModulePlugin, register_module
 
+
 class TofClient:
     """user_behaviors から self.get_module() で取得できるクライアント"""
+
     def __init__(self, node, name: str):
         self.distance_mm = 0.0
         node.create_subscription(
-            Float32, f"/altair/{name}/distance",
-            lambda msg: setattr(self, "distance_mm", msg.data), 10,
-            callback_group=node.callback_group
+            Float32,
+            f"/altair/{name}/distance",
+            lambda msg: setattr(self, "distance_mm", msg.data),
+            10,
+            callback_group=node.callback_group,
         )
+
 
 @register_module("tof")  # ← modules_config.json の "type": "tof" と対応
 class TofModulePlugin(BaseModulePlugin):
     def setup_ros_interfaces(self):
-        self.dist_pub = self.create_module_publisher(Float32, f"/altair/{self.name}/distance")
+        self.dist_pub = self.create_module_publisher(
+            Float32, f"/altair/{self.name}/distance"
+        )
 
     def handle_can_rx(self, frame: Frame) -> bool:
         if frame.id == self.base_id and frame.dlc >= 2:
