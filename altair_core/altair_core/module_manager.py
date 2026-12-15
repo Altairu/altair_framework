@@ -21,6 +21,7 @@ from altair_core.kinematics import ChassisKinematics
 from altair_core.modules import BaseModulePlugin, discover_module_plugins, get_module_plugin_class
 from altair_core.modules.mdd_module import MddModulePlugin
 from altair_core.modules.robomas_module import RobomasModulePlugin
+from altair_core.modules.robostride_module import RobStrideModulePlugin
 from altair_core.modules.vesc_module import VescModulePlugin, CAN_PACKET_SET_CURRENT
 
 
@@ -195,6 +196,8 @@ class ModuleManager(Node):
                             zf.is_rtr = False
                             zf.data = [0] * 8
                             self.can_tx_pub.publish(zf)
+                elif isinstance(plugin, RobStrideModulePlugin):
+                    plugin.stop_immediately()
                 elif isinstance(plugin, VescModulePlugin):
                     plugin.stop_immediately()
                     if plugin.vesc_id is not None:
@@ -420,6 +423,8 @@ class ModuleManager(Node):
                 if isinstance(plugin, (RobomasModulePlugin, VescModulePlugin)):
                     plugin.force_stop = False
                     plugin.reset_pid()
+                elif isinstance(plugin, RobStrideModulePlugin):
+                    plugin.force_stop = False
                 elif not isinstance(plugin, MddModulePlugin):
                     for frame in plugin.build_init_frames():
                         self.can_tx_pub.publish(frame)

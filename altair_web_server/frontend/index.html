@@ -810,6 +810,7 @@
             <option value="servo">Servo (6ch サーボ)</option>
             <option value="solenoid">Solenoid Valve (12ch 電磁弁)</option>
             <option value="robomas">RoboMaster モーター (M3508 / M2006 / GM6020)</option>
+            <option value="robostride">RobStride モーター (RS00〜RS06)</option>
             <option value="vesc">VESC (30A 6S FOC互換ESC)</option>
           </select>
         </div>
@@ -826,6 +827,26 @@
               <option value="voltage">電圧出力 (-30000〜30000)</option>
               <option value="speed_pid">速度PID制御 (rpm)</option>
               <option value="position_pid">位置PID制御 (deg)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group" id="modal-robostride-group" style="display: none;">
+          <label>RobStride モーター型番 / 初期制御モード</label>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <select id="modal-robostride-model" class="form-input">
+              <option value="rs00">RS00 (14 Nm / 33 rad/s)</option>
+              <option value="rs01" selected>RS01 (17 Nm / 44 rad/s)</option>
+              <option value="rs02">RS02 (17 Nm / 44 rad/s)</option>
+              <option value="rs03">RS03 (60 Nm / 20 rad/s)</option>
+              <option value="rs04">RS04 (120 Nm / 15 rad/s)</option>
+              <option value="rs05">RS05 (5.5 Nm / 50 rad/s)</option>
+              <option value="rs06">RS06 (36 Nm / 50 rad/s)</option>
+            </select>
+            <select id="modal-robostride-mode" class="form-input">
+              <option value="speed" selected>速度制御 (rpm)</option>
+              <option value="position">位置制御 CSP (deg)</option>
+              <option value="current">電流制御 (A)</option>
+              <option value="mit">MIT 運動制御 (deg)</option>
             </select>
           </div>
         </div>

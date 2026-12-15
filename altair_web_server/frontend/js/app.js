@@ -97,6 +97,9 @@ document.addEventListener("DOMContentLoaded", () => {
     modalRobomasGroup: document.getElementById("modal-robomas-group"),
     modalRobomasModel: document.getElementById("modal-robomas-model"),
     modalRobomasMode: document.getElementById("modal-robomas-mode"),
+    modalRobostrideGroup: document.getElementById("modal-robostride-group"),
+    modalRobostrideModel: document.getElementById("modal-robostride-model"),
+    modalRobostrideMode: document.getElementById("modal-robostride-mode"),
     modalVescGroup: document.getElementById("modal-vesc-group"),
     modalVescModel: document.getElementById("modal-vesc-model"),
     modalVescMode: document.getElementById("modal-vesc-mode"),
@@ -205,6 +208,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
       case "robomas_feedback":
         updateRobomasCardFeedback(msg.name, data);
+        break;
+      case "robostride_feedback":
+        updateRobostrideCardFeedback(msg.name, data);
         break;
       case "vesc_feedback":
         updateVescCardFeedback(msg.name, data);
@@ -1091,6 +1097,8 @@ document.addEventListener("DOMContentLoaded", () => {
         contentHtml = renderSolenoidCardHtml(mod);
       } else if (mod.type === "robomas") {
         contentHtml = renderRobomasCardHtml(mod);
+      } else if (mod.type === "robostride") {
+        contentHtml = renderRobostrideCardHtml(mod);
       } else if (mod.type === "vesc") {
         contentHtml = renderVescCardHtml(mod);
       }
@@ -1306,6 +1314,53 @@ document.addEventListener("DOMContentLoaded", () => {
     return `
       <div class="valves-grid">
         ${buttonsHtml}
+      </div>
+    `;
+  }
+
+  // --- RobStrideカードレンダリングヘルパー ---
+  function getRobostrideModeMeta(mode) {
+    if (mode === "position") {
+      return { label: "位置制御 (CSP)", unit: "deg", min: -720, max: 720, step: 1 };
+    }
+    if (mode === "current") {
+      return { label: "電流制御", unit: "A", min: -20, max: 20, step: 0.1 };
+    }
+    if (mode === "mit") {
+      return { label: "MIT 運動制御", unit: "deg", min: -720, max: 720, step: 1 };
+    }
+    return { label: "速度制御", unit: "rpm", min: -300, max: 300, step: 1 };
+  }
+
+  function renderRobostrideCardHtml(mod) {
+    const rs = mod.robostride || {};
+    const model = String(rs.motor_model || "rs01").toUpperCase();
+    const mode = rs.control_mode || "speed";
+    const meta = getRobostrideModeMeta(mode);
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; font-size:12px; color:#94a3b8;">
+        <span>型番: <strong style="color:#e2e8f0;">${model}</strong> / ID: ${mod.base_id || "1"}</span>
+        <select class="form-input rs-mode-select" data-module="${mod.name}" id="rs-mode-${mod.name}" style="width:auto; padding:2px 6px; font-size:12px;">
+          <option value="speed" ${mode === "speed" ? "selected" : ""}>速度 (rpm)</option>
+          <option value="position" ${mode === "position" ? "selected" : ""}>位置 (deg)</option>
+          <option value="current" ${mode === "current" ? "selected" : ""}>電流 (A)</option>
+          <option value="mit" ${mode === "mit" ? "selected" : ""}>MIT (deg)</option>
+        </select>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+        <input type="range" class="range-robostride" data-module="${mod.name}" id="range-${mod.name}-rs" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="0" style="flex:1;">
+        <input type="number" class="form-input num-robostride" data-module="${mod.name}" id="num-${mod.name}-rs" min="${meta.min}" max="${meta.max}" step="${meta.step}" value="0" style="width:84px; text-align:right;">
+        <span style="font-size:12px; color:#94a3b8; min-width:30px;">${meta.unit}</span>
+      </div>
+      <div style="display:flex; gap:6px; margin-bottom:8px;">
+        <button class="btn btn-secondary btn-sm btn-rs-zero" data-module="${mod.name}" style="flex:1;">ゼロ点設定</button>
+        <button class="btn btn-danger btn-sm btn-rs-stop" data-module="${mod.name}" style="flex:1;">停止</button>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; font-size:11px; color:#cbd5e1; background:rgba(15,23,42,0.5); padding:6px; border-radius:6px;">
+        <div>角度: <span id="rs-fb-angle-${mod.name}">0.0°</span></div>
+        <div>速度: <span id="rs-fb-vel-${mod.name}">0.0 rad/s</span></div>
+        <div>トルク: <span id="rs-fb-torque-${mod.name}">0.00 Nm</span></div>
+        <div>温度: <span id="rs-fb-temp-${mod.name}">0.0°C</span></div>
       </div>
     `;
   }
@@ -1850,6 +1905,67 @@ document.addEventListener("DOMContentLoaded", () => {
           }
         });
       }
+    } else if (mod.type === "robostride") {
+      const slider = document.getElementById(`range-${mod.name}-rs`);
+      const numInput = document.getElementById(`num-${mod.name}-rs`);
+      const modeSel = document.getElementById(`rs-mode-${mod.name}`);
+
+      const syncRsUi = (val) => {
+        const numVal = parseFloat(val) || 0;
+        if (slider) slider.value = numVal;
+        if (numInput) numInput.value = numVal;
+        if (state.moduleSendToggles[mod.name]) {
+          sendRobostrideCommand(mod.name, true);
+        }
+      };
+
+      if (slider) {
+        slider.addEventListener("input", (e) => syncRsUi(e.target.value));
+      }
+      if (numInput) {
+        numInput.addEventListener("change", (e) => syncRsUi(e.target.value));
+      }
+      if (modeSel) {
+        modeSel.addEventListener("change", (e) => {
+          const newMode = e.target.value;
+          if (!mod.robostride) mod.robostride = {};
+          mod.robostride.control_mode = newMode;
+          const meta = getRobostrideModeMeta(newMode);
+          if (slider) {
+            slider.min = meta.min;
+            slider.max = meta.max;
+            slider.step = meta.step;
+            slider.value = 0;
+          }
+          if (numInput) {
+            numInput.min = meta.min;
+            numInput.max = meta.max;
+            numInput.step = meta.step;
+            numInput.value = 0;
+          }
+          if (state.moduleSendToggles[mod.name]) {
+            sendRobostrideCommand(mod.name, true);
+          }
+        });
+      }
+
+      const btnZero = document.querySelector(`.btn-rs-zero[data-module="${mod.name}"]`);
+      if (btnZero) {
+        btnZero.addEventListener("click", () => {
+          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+            state.ws.send(JSON.stringify({ type: "robostride_reset_zero", name: mod.name }));
+          }
+        });
+      }
+
+      const btnStop = document.querySelector(`.btn-rs-stop[data-module="${mod.name}"]`);
+      if (btnStop) {
+        btnStop.addEventListener("click", () => {
+          if (slider) slider.value = 0;
+          if (numInput) numInput.value = 0;
+          sendRobostrideCommand(mod.name, false);
+        });
+      }
     } else if (mod.type === "vesc") {
         const rangeEl = document.getElementById(`range-${mod.name}-vesc`);
         const numInput = document.getElementById(`vesc-input-${mod.name}`);
@@ -2010,6 +2126,35 @@ document.addEventListener("DOMContentLoaded", () => {
       valves: valves
     };
     state.ws.send(JSON.stringify(payload));
+  }
+
+  function sendRobostrideCommand(moduleName, enable = true) {
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const numInput = document.getElementById(`num-${moduleName}-rs`);
+    const slider = document.getElementById(`range-${moduleName}-rs`);
+    const modeSel = document.getElementById(`rs-mode-${moduleName}`);
+    const target = numInput ? parseFloat(numInput.value) || 0 : (slider ? parseFloat(slider.value) || 0 : 0);
+    const payload = {
+      type: "robostride_cmd",
+      name: moduleName,
+      target: target,
+      enable: enable
+    };
+    if (modeSel && modeSel.value) {
+      payload.mode = modeSel.value;
+    }
+    state.ws.send(JSON.stringify(payload));
+  }
+
+  function updateRobostrideCardFeedback(name, data) {
+    const angleEl = document.getElementById(`rs-fb-angle-${name}`);
+    const velEl = document.getElementById(`rs-fb-vel-${name}`);
+    const torqueEl = document.getElementById(`rs-fb-torque-${name}`);
+    const tempEl = document.getElementById(`rs-fb-temp-${name}`);
+    if (angleEl) angleEl.textContent = `${Number(data.position_deg || 0).toFixed(1)}°`;
+    if (velEl) velEl.textContent = `${Number(data.velocity_rad_s || 0).toFixed(2)} rad/s`;
+    if (torqueEl) torqueEl.textContent = `${Number(data.torque_nm || 0).toFixed(2)} Nm`;
+    if (tempEl) tempEl.textContent = `${Number(data.temperature || 0).toFixed(1)}°C`;
   }
 
   function sendRobomasCommand(moduleName) {
@@ -2761,6 +2906,7 @@ document.addEventListener("DOMContentLoaded", () => {
     servo: { name: "Servo1", base_id: "0x100" },
     solenoid: { name: "SV1", base_id: "0x300" },
     robomas: { name: "RM1", base_id: "1" },
+    robostride: { name: "RS1", base_id: "1" },
     vesc: { name: "VESC1", base_id: "0x64" }
   };
   const DEFAULT_MODULE_NAMES = new Set(Object.values(MODULE_TYPE_DEFAULTS).map(d => d.name));
@@ -2768,9 +2914,13 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function updateModalTypeUi(type) {
     const isRobomas = type === "robomas";
+    const isRobostride = type === "robostride";
     const isVesc = type === "vesc";
     if (el.modalRobomasGroup) {
       el.modalRobomasGroup.style.display = isRobomas ? "block" : "none";
+    }
+    if (el.modalRobostrideGroup) {
+      el.modalRobostrideGroup.style.display = isRobostride ? "block" : "none";
     }
     if (el.modalVescGroup) {
       el.modalVescGroup.style.display = isVesc ? "block" : "none";
@@ -2778,12 +2928,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (el.modalIdLabel) {
       el.modalIdLabel.textContent = isRobomas
         ? "Motor ID (1〜8, GM6020は1〜7)"
-        : isVesc
-          ? "VESC ID (0x64, 0x65, ...)"
-          : "Base CAN ID (Hex形式)";
+        : isRobostride
+          ? "Motor ID (1〜127)"
+          : isVesc
+            ? "VESC ID (0x64, 0x65, ...)"
+            : "Base CAN ID (Hex形式)";
     }
     if (el.modalModuleId) {
-      el.modalModuleId.placeholder = isRobomas ? "例: 1" : isVesc ? "例: 0x64" : "例: 0x200";
+      el.modalModuleId.placeholder = (isRobomas || isRobostride) ? "例: 1" : isVesc ? "例: 0x64" : "例: 0x200";
     }
   }
 
@@ -2915,6 +3067,13 @@ document.addEventListener("DOMContentLoaded", () => {
             mod.robomas.motor_model = rmModel;
             mod.robomas.control_mode = rmMode;
           }
+        } else if (type === "robostride") {
+          const rsModel = el.modalRobostrideModel ? el.modalRobostrideModel.value : "rs01";
+          const rsMode = el.modalRobostrideMode ? el.modalRobostrideMode.value : "speed";
+          mod.robostride = {
+            motor_model: rsModel,
+            control_mode: rsMode
+          };
         }
       }
     } else {
@@ -2945,6 +3104,13 @@ document.addEventListener("DOMContentLoaded", () => {
           max_speed_rpm: 300.0,
           max_output: rmModel === "gm6020" && rmMode !== "current" ? 25000.0 : 10000.0,
           direction: 1
+        };
+      } else if (type === "robostride") {
+        const rsModel = el.modalRobostrideModel ? el.modalRobostrideModel.value : "rs01";
+        const rsMode = el.modalRobostrideMode ? el.modalRobostrideMode.value : "speed";
+        newMod.robostride = {
+          motor_model: rsModel,
+          control_mode: rsMode
         };
       } else if (type === "vesc") {
         const vModel = el.modalVescModel ? el.modalVescModel.value : "m2006";
@@ -3013,6 +3179,14 @@ document.addEventListener("DOMContentLoaded", () => {
         if (numInput) numInput.value = 0;
         if (state.ws && state.ws.readyState === WebSocket.OPEN) {
           state.ws.send(JSON.stringify({ type: "robomas_cmd", name: mod.name, target: 0, mode: "current" }));
+        }
+      } else if (mod.type === "robostride") {
+        const slider = document.getElementById(`range-${mod.name}-rs`);
+        const numInput = document.getElementById(`num-${mod.name}-rs`);
+        if (slider) slider.value = 0;
+        if (numInput) numInput.value = 0;
+        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+          state.ws.send(JSON.stringify({ type: "robostride_cmd", name: mod.name, target: 0, mode: "current", enable: false }));
         }
       } else if (mod.type === "vesc") {
         const slider = document.getElementById(`range-${mod.name}-vesc`);
@@ -3255,6 +3429,62 @@ document.addEventListener("DOMContentLoaded", () => {
       this.setOutput(true, "Number");
       this.setColour(160);
       this.setTooltip("RoboMasterモーターのフィードバック値を取得します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['robostride_move'] = {
+    init: function () {
+      this.appendValueInput("TARGET")
+        .setCheck("Number")
+        .appendField("RobStride:")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('robostride')), "NAME")
+        .appendField("モード")
+        .appendField(new Blockly.FieldDropdown([
+          ["設定値に従う", "default"],
+          ["速度制御 (rpm)", "speed"],
+          ["位置制御 CSP (deg)", "position"],
+          ["電流制御 (A)", "current"],
+          ["MIT制御 (deg)", "mit"]
+        ]), "MODE")
+        .appendField("目標値");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(180);
+      this.setTooltip("RobStrideモーターに目標値(速度rpm/位置deg/電流A/MIT)を送信します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['robostride_reset_zero'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("RobStride:")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('robostride')), "NAME")
+        .appendField("の現在位置を0°(ゼロ点)に設定");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(180);
+      this.setTooltip("RobStrideモーターの現在位置をゼロ点に設定します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['robostride_feedback_val'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("RobStride:")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('robostride')), "NAME")
+        .appendField("の")
+        .appendField(new Blockly.FieldDropdown([
+          ["角度 (deg)", "position_deg"],
+          ["速度 (rad/s)", "velocity_rad_s"],
+          ["トルク (Nm)", "torque_nm"],
+          ["温度 (℃)", "temperature"]
+        ]), "FIELD");
+      this.setOutput(true, "Number");
+      this.setColour(180);
+      this.setTooltip("RobStrideモーターのフィードバック値を取得します。");
       this.setHelpUrl("");
     }
   };
@@ -3762,6 +3992,35 @@ document.addEventListener("DOMContentLoaded", () => {
     return [`self.get_module("${name}").get_feedback().${field}`, getAtomicOrder()];
   });
 
+  registerGenerator('robostride_move', function (block, generator) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const mode = block.getFieldValue('MODE');
+    const gen = generator || pyGen;
+    const target = gen.valueToCode(block, 'TARGET', getAtomicOrder()) || '0.0';
+    if (mode && mode !== 'default') {
+      return `self.get_module("${name}").set_target(${target}, mode="${mode}")\n`;
+    }
+    return `self.get_module("${name}").set_target(${target})\n`;
+  });
+
+  registerGenerator('robostride_reset_zero', function (block) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    return `self.get_module("${name}").reset_zero()\n`;
+  });
+
+  registerGenerator('robostride_feedback_val', function (block) {
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return ['0.0', getAtomicOrder()];
+    const field = block.getFieldValue('FIELD') || 'position_deg';
+    return [`self.get_module("${name}").get_feedback().${field}`, getAtomicOrder()];
+  });
+
   registerGenerator('vesc_move', function (block, generator) {
     const gen = generator || pyGen;
     const name = block.getFieldValue('NAME');
@@ -4104,6 +4363,13 @@ if __name__ == '__main__':
         </block>
         <block type="robomas_reset_zero"></block>
         <block type="robomas_feedback_val"></block>
+      </category>
+      <category name="RobStride" colour="180">
+        <block type="robostride_move">
+          <value name="TARGET"><block type="math_number"><field name="NUM">0</field></block></value>
+        </block>
+        <block type="robostride_reset_zero"></block>
+        <block type="robostride_feedback_val"></block>
       </category>
       <category name="VESC" colour="200">
         <block type="vesc_move">

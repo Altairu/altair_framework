@@ -190,6 +190,8 @@ chmod +x altair_can_bridge/scripts/setup_slcan.sh
 | `/altair/<solenoid_name>/cmd` | `altair_interfaces/msg/SolenoidCommand` | 外部 / Behavior ➔ `module_manager` | 12ch 電磁弁 ON/OFF 状態 (`bool[12] valves`)。 |
 | `/altair/<robomas_name>/cmd` | `altair_interfaces/msg/RobomasCommand` | 外部 / Behavior ➔ `module_manager` | RoboMaster モーター指令 (`mode`, `target`, `reset_zero`)。 |
 | `/altair/<robomas_name>/feedback` | `altair_interfaces/msg/RobomasFeedback` | `module_manager` ➔ Web UI / Behavior | RoboMaster モーター状態 (累積角度, 生角度, 回転数, 電流, 温度)。 |
+| `/altair/<robostride_name>/cmd` | `altair_interfaces/msg/RobStrideCommand` | 外部 / Behavior ➔ `module_manager` | RobStride モーター指令 (`mode`, `target`, `kp`, `kd`, `torque_ff`, `reset_zero`, `enable`)。 |
+| `/altair/<robostride_name>/feedback` | `altair_interfaces/msg/RobStrideFeedback` | `module_manager` ➔ Web UI / Behavior | RobStride モーター状態 (角度, 速度, トルク, 温度, 故障, モード)。 |
 | `/altair/can/tx` | `can_msgs/msg/Frame` | `module_manager` ➔ CANブリッジ<br>(100Hz) | PC から CAN バスへ送出する生 CAN フレーム。 |
 | `/altair/can/rx` | `can_msgs/msg/Frame` | CANブリッジ ➔ `module_manager`<br>(100Hz) | CAN バスから受信した生 CAN フレーム。 |
 | `/altair/can/status` | `altair_interfaces/msg/CanStatus` | CANブリッジ ➔ `web_server`<br>(1Hz) | CAN ブリッジの接続状態・ポート名・ビットレート・エラー情報。 |

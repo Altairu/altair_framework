@@ -18,6 +18,8 @@ set(msg_files
   "msg/SolenoidCommand.msg"
   "msg/RobomasCommand.msg"
   "msg/RobomasFeedback.msg"
+  "msg/RobStrideCommand.msg"
+  "msg/RobStrideFeedback.msg"
   "msg/VescCommand.msg"
   "msg/VescFeedback.msg"
 )

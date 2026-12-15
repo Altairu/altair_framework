@@ -36,6 +36,8 @@ from altair_interfaces.msg import (
     SolenoidCommand,
     RobomasCommand,
     RobomasFeedback,
+    RobStrideCommand,
+    RobStrideFeedback,
     VescCommand,
     VescFeedback,
 )
@@ -179,6 +181,17 @@ class WebServerROSNode(Node):
                             self.make_robomas_feedback_callback(name), 10,
                             callback_group=self.callback_group
                         )
+                elif module['type'] == 'robostride':
+                    name = module['name']
+                    topic = f"/altair/{name}/feedback"
+
+                    if topic not in self.mdd_feedbacks:
+                        self.get_logger().info(f"[WebNode] RobStrideフィードバック購読を開始: {topic}")
+                        self.mdd_feedbacks[topic] = self.create_subscription(
+                            RobStrideFeedback, topic,
+                            self.make_robostride_feedback_callback(name), 10,
+                            callback_group=self.callback_group
+                        )
                 elif module['type'] == 'vesc':
                     name = module['name']
                     topic = f"/altair/{name}/feedback"
@@ -206,6 +219,30 @@ class WebServerROSNode(Node):
                     "system_status": int(msg.system_status),
                     "angles": [float(x) for x in msg.angles],
                     "speeds": [float(x) for x in msg.speeds]
+                }
+            }
+            asyncio.run_coroutine_threadsafe(
+                manager.broadcast(telemetry_data),
+                self.loop
+            )
+        return callback
+
+    def make_robostride_feedback_callback(self, name):
+        def callback(msg):
+            if not manager.active_connections:
+                return
+            telemetry_data = {
+                "type": "robostride_feedback",
+                "name": name,
+                "data": {
+                    "position_rad": float(msg.position_rad),
+                    "position_deg": float(msg.position_deg),
+                    "velocity_rad_s": float(msg.velocity_rad_s),
+                    "torque_nm": float(msg.torque_nm),
+                    "temperature": float(msg.temperature),
+                    "fault": int(msg.fault),
+                    "mode_state": int(msg.mode_state),
+                    "online": bool(msg.online),
                 }
             }
             asyncio.run_coroutine_threadsafe(
@@ -264,6 +301,30 @@ class WebServerROSNode(Node):
                     "output_cmd": int(msg.output_cmd),
                     "target": float(msg.target),
                     "control_mode": str(msg.control_mode),
+                }
+            }
+            asyncio.run_coroutine_threadsafe(
+                manager.broadcast(telemetry_data),
+                self.loop
+            )
+        return callback
+
+    def make_robostride_feedback_callback(self, name):
+        def callback(msg):
+            if not manager.active_connections:
+                return
+            telemetry_data = {
+                "type": "robostride_feedback",
+                "name": name,
+                "data": {
+                    "position_rad": float(msg.position_rad),
+                    "position_deg": float(msg.position_deg),
+                    "velocity_rad_s": float(msg.velocity_rad_s),
+                    "torque_nm": float(msg.torque_nm),
+                    "temperature": float(msg.temperature),
+                    "fault": int(msg.fault),
+                    "mode_state": int(msg.mode_state),
+                    "online": bool(msg.online),
                 }
             }
             asyncio.run_coroutine_threadsafe(
@@ -395,6 +456,31 @@ class WebServerROSNode(Node):
         msg.target = float(target)
         msg.mode = str(mode or "")
         msg.reset_zero = bool(reset_zero)
+        self.publishers_dict[topic].publish(msg)
+
+    def publish_robostride_cmd(
+        self,
+        name,
+        target=0.0,
+        mode="",
+        kp=20.0,
+        kd=1.0,
+        torque_ff=0.0,
+        reset_zero=False,
+        enable=True,
+    ):
+        topic = f"/altair/{name}/cmd"
+        if topic not in self.publishers_dict:
+            self.publishers_dict[topic] = self.create_publisher(RobStrideCommand, topic, 10)
+
+        msg = RobStrideCommand()
+        msg.target = float(target)
+        msg.mode = str(mode or "")
+        msg.kp = float(kp)
+        msg.kd = float(kd)
+        msg.torque_ff = float(torque_ff)
+        msg.reset_zero = bool(reset_zero)
+        msg.enable = bool(enable)
         self.publishers_dict[topic].publish(msg)
 
     def publish_vesc_cmd(self, name, target=0.0, mode="", reset_zero=False):
@@ -1037,6 +1123,19 @@ async def websocket_endpoint(websocket: WebSocket):
                 )
             elif msg_type == "robomas_reset_zero":
                 ros_node.publish_robomas_cmd(name, target=0.0, mode="", reset_zero=True)
+            elif msg_type == "robostride_cmd":
+                ros_node.publish_robostride_cmd(
+                    name,
+                    target=msg.get("target", 0.0),
+                    mode=msg.get("mode", ""),
+                    kp=msg.get("kp", 20.0),
+                    kd=msg.get("kd", 1.0),
+                    torque_ff=msg.get("torque_ff", 0.0),
+                    reset_zero=False,
+                    enable=msg.get("enable", True),
+                )
+            elif msg_type == "robostride_reset_zero":
+                ros_node.publish_robostride_cmd(name, target=0.0, mode="", reset_zero=True)
             elif msg_type == "vesc_cmd":
                 ros_node.publish_vesc_cmd(
                     name,
