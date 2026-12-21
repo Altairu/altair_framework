@@ -140,3 +140,7 @@ def loop(self):
 ## ファイル配置と実行方法
 
 すべての動作プログラムは、リポジトリルートの **`user_behaviors/`** ディレクトリに `.py` ファイルとして保存してください。サーバーを再起動することなく、WebUI の **Programs** タブのドロップダウンリストに自動検出されます。
+
+WebGUI を起動しない場合は軽量 CLI UI (`./run_cli.sh`) からも同じスクリプト一覧を選択して実行でき、`b` キーで `blockly_behavior.py` を即時実行できます。ワンショット実行には `--run <スクリプト名>` や `--run-blockly` を使用できます。
+
+Blockly で自動生成する Python コードの制御周期 (`behavior.run(rate_hz=...)`) も UI 上のセレクターから 100Hz / 500Hz / 1000Hz (初期値 1000Hz) に変更できます。

@@ -37,7 +37,7 @@ flowchart TD
     Autonomy -->|"/altair/cmd_vel (geometry_msgs/Twist)"| Mgr
     WebServer <-->|"ROS 2 トピック / サービス"| Mgr
     WebServer <-->|"ROS 2 サービス"| Runner
-    Mgr <-->|"/altair/can/tx, rx (100Hz)"| EthBridge
+    Mgr <-->|"/altair/can/tx, rx (100〜1000Hz)"| EthBridge
     Mgr -.->|"/altair/can/tx, rx"| SimBridge
     Mgr -.->|"/altair/can/tx, rx"| UsbBridge
     EthBridge <-->|"有線LAN (TCP)"| EthBoard
@@ -57,6 +57,7 @@ altair_framework/
 ├── README.md
 ├── build.sh                     # colcon ビルド用スクリプト
 ├── run_standalone.sh            # 単一PC運用 (スタンドアロン / --sim 対応) 一括起動スクリプト (推奨)
+├── run_cli.sh                   # 軽量 CLI UI 起動スクリプト (Webサーバーなし / --sim / --attach 対応)
 ├── run_nuc.sh                   # NUCロボット側の起動スクリプト (2台PC運用時 / --sim 対応)
 ├── run_operator.sh              # 操縦PC側の起動スクリプト (2台PC運用時)
 │
@@ -71,6 +72,7 @@ altair_framework/
 │       ├── kinematics.py        # 3輪/4輪オムニ・メカナム・差動2輪の逆運動学計算器
 │       ├── base_behavior.py     # 動作プログラム用ベースクラス (AltairBehavior)
 │       ├── behavior_runner.py   # 動作プログラム動的起動・ログ配信ランナー
+│       ├── cli_ui.py            # 軽量 CLI UI ノード (curses TUI / ワンショット実行)
 │       ├── virtual_can_node.py  # 実機レス開発用の仮想CANシミュレータ (--sim)
 │       ├── paths.py             # 環境非依存のワークスペースパス解決ヘルパー
 │       └── modules/             # 【拡張ポイント】CANモジュールプラグイン群
@@ -117,7 +119,7 @@ docker compose up --build
 ### リポジトリのビルド
 ワークスペースのトップでビルドスクリプトを実行します。
 ```bash
-chmod +x build.sh run_standalone.sh run_nuc.sh run_operator.sh run_rviz.sh
+chmod +x build.sh run_standalone.sh run_cli.sh run_nuc.sh run_operator.sh run_rviz.sh
 chmod +x altair_can_bridge/scripts/setup_slcan.sh
 
 # ビルドの実行
@@ -170,6 +172,35 @@ chmod +x altair_can_bridge/scripts/setup_slcan.sh
   ./run_operator.sh
   ```
 
+### 軽量 CLI UI 運用（Web サーバーなし）
+WebGUI を起動せず、ターミナルだけでパラメータ送信や Blockly 生成コードの実行、スクリプト起動停止、通信周期切替、非常停止を行えます。
+
+```bash
+# Ethernet-CAN と軽量 CLI UI を起動
+./run_cli.sh
+
+# シミュレータモードで軽量 CLI UI を起動
+./run_cli.sh --sim
+
+# すでに起動済みのノードへ CLI UI だけ接続
+./run_cli.sh --attach
+
+# ワンショット操作
+./run_cli.sh --attach -- --start-control
+./run_cli.sh --attach -- --run-blockly
+```
+
+主なキー操作は以下の通りです。
+
+* `p`: パラメータ送信と制御開始
+* `b`: `blockly_behavior.py` の実行
+* `Enter` / `r`: 選択したスクリプトの実行
+* `x`: 実行中スクリプトの停止
+* `e` / `Space`: 非常停止
+* `f`: 通信周期切替 (`100` / `500` / `1000` Hz)
+* `a`: Auto Send Params 切替
+* `c`: CAN チャンネル切替 (`can1` / `can2` / `both`)
+
 ---
 
 ## 📡 通信リスト（ROS 2 トピック・サービス・CAN ID 一覧）
@@ -192,8 +223,8 @@ chmod +x altair_can_bridge/scripts/setup_slcan.sh
 | `/altair/<robomas_name>/feedback` | `altair_interfaces/msg/RobomasFeedback` | `module_manager` ➔ Web UI / Behavior | RoboMaster モーター状態 (累積角度, 生角度, 回転数, 電流, 温度)。 |
 | `/altair/<robostride_name>/cmd` | `altair_interfaces/msg/RobStrideCommand` | 外部 / Behavior ➔ `module_manager` | RobStride モーター指令 (`mode`, `target`, `kp`, `kd`, `torque_ff`, `reset_zero`, `enable`)。 |
 | `/altair/<robostride_name>/feedback` | `altair_interfaces/msg/RobStrideFeedback` | `module_manager` ➔ Web UI / Behavior | RobStride モーター状態 (角度, 速度, トルク, 温度, 故障, モード)。 |
-| `/altair/can/tx` | `can_msgs/msg/Frame` | `module_manager` ➔ CANブリッジ<br>(100Hz) | PC から CAN バスへ送出する生 CAN フレーム。 |
-| `/altair/can/rx` | `can_msgs/msg/Frame` | CANブリッジ ➔ `module_manager`<br>(100Hz) | CAN バスから受信した生 CAN フレーム。 |
+| `/altair/can/tx` | `can_msgs/msg/Frame` | `module_manager` ➔ CANブリッジ<br>(可変: 100 / 500 / 1000Hz, 初期値 1000Hz) | PC から CAN バスへ送出する生 CAN フレーム。 |
+| `/altair/can/rx` | `can_msgs/msg/Frame` | CANブリッジ ➔ `module_manager`<br>(受信時即時 / 最大約 10ms 周期) | CAN バスから受信した生 CAN フレーム。 |
 | `/altair/can/status` | `altair_interfaces/msg/CanStatus` | CANブリッジ ➔ `web_server`<br>(1Hz) | CAN ブリッジの接続状態・ポート名・ビットレート・エラー情報。 |
 | `/altair/behavior/status` | `std_msgs/msg/String` | `behavior_runner` ➔ `web_server`<br>(1Hz) | 動作スクリプトの実行状態 (`IDLE`, `RUNNING (<name>)`, `STOPPING`, `ERROR`)。 |
 | `/altair/behavior/log` | `std_msgs/msg/String` | `behavior_runner` ➔ `web_server` | 動作スクリプト内の `print()` および標準エラー出力のリアルタイムストリーム。 |
@@ -214,16 +245,16 @@ chmod +x altair_can_bridge/scripts/setup_slcan.sh
 
 | CAN ID (Hex) | 方向 | モジュール | 内容 | DLC | 周期 |
 |---|---|---|---|---|---|
-| `0x100` *(BaseID)* | PC ➔ MCU | **Servo** | 6ch 角度指令 (`uint8` × 6ch, 0〜180度) | 6 B | 10 ms |
+| `0x100` *(BaseID)* | PC ➔ MCU | **Servo** | 6ch 角度指令 (`uint8` × 6ch, 0〜180度) | 6 B | 可変 (1〜10 ms, 初期値 1 ms) |
 | `0x200`〜`0x203` *(BaseID+0..3)* | PC ➔ MCU | **MDD** | Motor 1〜4 PIDゲイン(`×1000`) ＆ 車輪径[mm]×方向符号 (`int16` × 4) | 8 B | 制御開始時 |
 | `0x210` *(BaseID+0x10)* | PC ➔ MCU | **MDD** | 4ch 制御モード設定 (`uint8` × 4: `0`=速度, `1`=角度, `2`=位置) | 4 B | 制御開始時 |
-| `0x220` *(BaseID+0x20)* | PC ➔ MCU | **MDD** | 4ch 目標値指令 (`int16` × 4, 物理値 `×10`) | 8 B | 10 ms |
+| `0x220` *(BaseID+0x20)* | PC ➔ MCU | **MDD** | 4ch 目標値指令 (`int16` × 4, 物理値 `×10`) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |
 | `0x230` *(BaseID+0x30)* | MCU ➔ PC | **MDD** | ステータス返信 (Limit SW1〜4, ErrorCode, SystemStatus) | 8 B | 10 ms |
 | `0x240` *(BaseID+0x40)* | MCU ➔ PC | **MDD** | 4ch エンコーダ現在角度 (`int16` × 4, `0.1 deg` 単位) | 8 B | 10 ms |
 | `0x250` *(BaseID+0x50)* | MCU ➔ PC | **MDD** | 4ch エンコーダ現在速度 (`int16` × 4, `0.01 rps` 単位) | 8 B | 10 ms |
-| `0x300` *(BaseID)* | PC ➔ MCU | **Solenoid** | 12ch 電磁弁 ON/OFF ビットマップ (`uint16` リトルエンディアン) | 2 B | 10 ms |
-| `0x200` / `0x1FF` | PC ➔ ESC | **RoboMaster M3508 / M2006** | 4軸電流指令 (各軸 `int16` ビッグエンディアン, ID 1〜4 が `0x200` / ID 5〜8 が `0x1FF`) | 8 B | 10 ms |
-| `0x1FF` / `0x2FF` | PC ➔ Motor | **RoboMaster GM6020** | 4軸電圧指令 (各軸 `int16` ビッグエンディアン, ID 1〜4 が `0x1FF` / ID 5〜7 が `0x2FF`) | 8 B | 10 ms |
+| `0x300` *(BaseID)* | PC ➔ MCU | **Solenoid** | 12ch 電磁弁 ON/OFF ビットマップ (`uint16` リトルエンディアン) | 2 B | 可変 (1〜10 ms, 初期値 1 ms) |
+| `0x200` / `0x1FF` | PC ➔ ESC | **RoboMaster M3508 / M2006** | 4軸電流指令 (各軸 `int16` ビッグエンディアン, ID 1〜4 が `0x200` / ID 5〜8 が `0x1FF`) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |
+| `0x1FF` / `0x2FF` | PC ➔ Motor | **RoboMaster GM6020** | 4軸電圧指令 (各軸 `int16` ビッグエンディアン, ID 1〜4 が `0x1FF` / ID 5〜7 が `0x2FF`) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |
 | `0x201`〜`0x20B` | ESC / Motor ➔ PC | **RoboMaster 共通** | フィードバック (角度 `0〜8191`, 回転数 rpm, 電流, 温度, ビッグエンディアン) | 8 B | ~1 ms |
 
 ---
@@ -320,13 +351,13 @@ class MyBehavior(AltairBehavior):
 
 ## WebUI の機能
 
-* Dashboard: `mdd` / `servo` / `solenoid` / `robomas` のモジュールカードが動的に生成され、スライダーやトグルボタンで低遅延の直接操作が可能です。リミットスイッチの状態やエンコーダ実測データ、RoboMaster モーターの累積角度 / 回転数 / 電流 / 温度もリアルタイムで描画します。
+* Dashboard: `mdd` / `servo` / `solenoid` / `robomas` のモジュールカードが動的に生成され、スライダーやトグルボタンで低遅延の直接操作が可能です。リミットスイッチの状態やエンコーダ実測データ、RoboMaster モーターの累積角度 / 回転数 / 電流 / 温度もリアルタイムで描画します。また CAN 制御通信周期を 100Hz / 500Hz / 1000Hz (初期値 1000Hz) から切り替えられ、リセット時の自動パラメータ再送 (Auto Send Params) も切り替え可能です。
 * モジュール追加時の初期値と CAN チャンネル: モジュール追加モーダルでは `MDD1` (`0x200`) / `Servo1` (`0x100`) / `SV1` (`0x300`) / `RM1` (モーター ID `1`) が初期値として設定されます。Ethernet-CAN 利用時は各モジュールごとに `can_channel` (`can1` / `can2` / `both` / 全体設定に従う) を設定できます。
 * RoboMaster 制御と `--sim` 対応: 制御モードは `current` / `voltage` / `speed_pid` / `position_pid` に対応し、PID 初期値は P のみ (`vel_kp=20.0`, `pos_kp=3.0`, I と D は `0.0`) です。`--sim` 起動時も `/altair/config_sync` を通じて `VirtualRobomasState` が構成を同期し、CAN TX フレームの送信およびフィードバックのシミュレーションが動作します。
 * Profiles: `profiles/*.json` のモジュール構成をワンクリックで切り替えます。JSONファイルとしてローカルにエクスポート / インポートが可能です。
 * Controller: スマートフォンやPCに接続されたゲームコントローラー（PS5等）を自動検出し、`/altair/joy` (`sensor_msgs/msg/Joy`) および `/altair/gamepad/state` へリアルタイム配信します。
 * Programs: `user_behaviors/` ディレクトリ内の任意の Python スクリプトを WebUI から動的に選択・起動・停止できます。スクリプト内の `print()` やエラー出力もリアルタイムでストリーミングされます。
-* Automation: Google Blockly を用いて、ブラウザ上でブロックを組み合わせて自動化マクロを作成して実行します。差動二輪・メカナム・3輪/4輪オムニのロボット運動学制御や RoboMaster 制御ブロックもサポートしています。
+* Automation: Google Blockly を用いて、ブラウザ上でブロックを組み合わせて自動化マクロを作成して実行します。差動二輪・メカナム・3輪/4輪オムニのロボット運動学制御や RoboMaster 制御ブロックに対応し、生成する Python コードの制御周期も 100Hz / 500Hz / 1000Hz (初期値 1000Hz) から切り替えられます。
 
 ---
 

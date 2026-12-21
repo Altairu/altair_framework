@@ -47,7 +47,7 @@ flowchart TD
     WebServer <-->|"ROS 2 サービス"| Runner
     Runner <-->|"サブプロセス監視"| Behavior
     Behavior <-->|"ROS 2 トピック"| Mgr
-    Mgr <-->|"/altair/can/tx, rx (100Hz)"| EthBridge
+    Mgr <-->|"/altair/can/tx, rx (100〜1000Hz)"| EthBridge
     Mgr -.->|"/altair/can/tx, rx"| SimBridge
     EthBridge <-->|"有線LAN (TCP Port 5000)"| EthBoard
     EthBoard <-->|"1Mbps CANバス"| Modules
@@ -65,6 +65,10 @@ flowchart TD
   * `virtual_can_node` を使用。`/altair/can/tx` に送出された MDD パラメータや速度・角度目標値に対して仮想マイコンとして100Hzで応答（角度積分・速度追従）し、`/altair/can/rx` へフィードバックを返します。フォーク直後の開発や実機がない環境でのデバッグに最適です。
 * **USB-to-CAN モード（レガシー互換: `./run_standalone.sh --usb`）**
   * `altair_can_bridge`（Linux SocketCAN `slcan`）を使用します。
+* **軽量 CLI UI モード（Web サーバーなし: `./run_cli.sh` / `./run_cli.sh --attach`）**
+  * Web サーバーを起動せずに `curses` ベースの TUI やワンショット引数から、パラメータ送信や `blockly_behavior.py` を含むスクリプトの起動停止、通信周期切替、非常停止を行えます。
+
+CAN 制御通信周期は `modules_config.json` の `control_rate_hz` で 100Hz / 500Hz / 1000Hz の可変設定ができ、初期値は 1000Hz です。`altair_eth_can_bridge` は受信監視 0.25ms、通常フレームの最小送信間隔 0.5ms、設定フレームの最小送信間隔 2.5ms で動作し、1000Hz 送信に対応しています。設定フレームは `header.frame_id` 末尾の `:config` サフィックスで明示的に識別します。
 
 ---
 
@@ -90,7 +94,7 @@ flowchart TD
 * `BaseModulePlugin` の主なフックメソッド:
   * `setup_ros_interfaces()`: モジュール固有の ROS 2 Publisher / Subscriber を生成。
   * `build_init_frames()`: `/altair/start_control` 実行時に送信する初期化 CAN フレーム群を返却。
-  * `build_periodic_tx_frames(is_running)`: 100Hz タイマーで周期送信する CAN フレーム群を返却。
+  * `build_periodic_tx_frames(is_running)`: `control_rate_hz` で指定した周期 (初期値 1000Hz, 100 / 500 / 1000Hz 可変) のタイマーで周期送信する CAN フレーム群を返却。
   * `handle_can_rx(frame)`: `/altair/can/rx` 受信時に自モジュールの CAN ID を判定し、デコード・ROS 2 トピック配信を実行。
   * `create_behavior_client(behavior_node, name, module_config)`: `AltairBehavior.get_module(name)` が返す Python クライアントインスタンスを生成。
 
@@ -98,7 +102,7 @@ flowchart TD
 
 ## 制御開始シーケンス
 
-安全仕様として、MDD モータドライバは起動直後にパラメータ設定モード（Setup Mode）で待機します。WebUI から `Send Params & Start` ボタンを押す（または `/altair/start_control` サービスを呼ぶ）ことで、全パラメータが一括送出され、安全に 100Hz の制御ループへ移行します。
+安全仕様として、MDD モータドライバは起動直後にパラメータ設定モード（Setup Mode）で待機します。WebUI から `Send Params & Start` ボタンを押すか、軽量 CLI UI で `p` キーを押す（または `/altair/start_control` サービスを呼ぶ）ことで、全パラメータが一括送出され、安全に設定した制御周期 (初期値 1000Hz) の制御ループへ移行します。
 
 ```mermaid
 sequenceDiagram

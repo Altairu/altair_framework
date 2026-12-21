@@ -51,6 +51,10 @@ Ubuntu の GUI または nmcli コマンドを用いて、有線 LAN ポート�
   ```bash
   ./run_standalone.sh
   ```
+* WebGUI なしの軽量 CLI UI 起動
+  ```bash
+  ./run_cli.sh
+  ```
 * PC 2台運用のロボット側ノード起動
   ```bash
   ./run_nuc.sh

@@ -13,6 +13,7 @@
 ```bash
 ./build.sh                  # ビルド実行
 ./run_standalone.sh         # 単一PC運用 (Ethernet-CAN / 推奨)
+./run_cli.sh                # WebGUI なしの軽量 CLI UI 起動 (--sim / --attach 対応)
 ./run_standalone.sh --sim   # 実機レス・仮想CANシミュレータモード (開発・デバッグ用)
 ```
 
@@ -43,6 +44,7 @@
 - **外部ノード（自己位置推定・自律移動）との高い親和性** - `/altair/<mdd>/feedback` から100Hzでエンコーダ角度・速度を取得でき、外部から `/altair/cmd_vel` (`geometry_msgs/Twist`) や `/altair/joy` (`sensor_msgs/Joy`) で簡単に連携可能
 - **モジュールプラグイン方式** - `altair_core/altair_core/modules/` に1ファイル追加するだけで新しい CAN マイコン基板を拡張可能
 - **実機レス `--sim` モード** - ハードウェアがなくても仮想 CAN マイコンが応答し、PC 1台で WebUI や動作スクリプトをテスト可能
+- **可変 CAN 制御通信周期と軽量 CLI UI** - CAN 制御通信周期と Blockly 生成コードの制御周期を 100 / 500 / 1000Hz (初期値 1000Hz) で切り替えられ、WebGUI なしでも `altair_cli` (`./run_cli.sh`) から操作可能
 - **WebUIダッシュボード & Blockly自動化** - スマートフォン・PC上から直感的に操作・自動化マクロ作成が可能
 
 ---
