@@ -188,13 +188,19 @@ WebGUI を起動せず、ターミナルだけでパラメータ送信や Blockl
 # ワンショット操作
 ./run_cli.sh --attach -- --start-control
 ./run_cli.sh --attach -- --run-blockly
+./run_cli.sh --attach -- --modules
+./run_cli.sh --attach -- --add-module mdd MDD2 0x210 --can-channel can2
+./run_cli.sh --attach -- --set-param MDD1 m1.p=12.0 m1.mode=1
+./run_cli.sh --attach -- --del-module MDD2
 ```
 
 主なキー操作は以下の通りです。
 
+* `m` / `Tab`: スクリプト一覧とモジュール管理モードの切替
 * `p`: パラメータ送信と制御開始
 * `b`: `blockly_behavior.py` の実行
-* `Enter` / `r`: 選択したスクリプトの実行
+* `Enter` / `r`: 選択したスクリプトの実行 (モジュール管理モードでは `Enter` / `i` でパラメータ編集)
+* `n` / `d`: モジュール管理モードで新規登録 / 削除
 * `x`: 実行中スクリプトの停止
 * `e` / `Space`: 非常停止
 * `f`: 通信周期切替 (`100` / `500` / `1000` Hz)
