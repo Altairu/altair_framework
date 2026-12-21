@@ -44,6 +44,8 @@ public:
     this->declare_parameter<std::string>("can_channel", "can1");
     this->declare_parameter<double>("poll_interval_ms", 5.0);
     this->declare_parameter<double>("poll_suppress_after_tx_ms", 15.0);
+    this->declare_parameter<double>("normal_tx_min_interval_ms", 0.5);
+    this->declare_parameter<double>("config_tx_min_interval_ms", 2.5);
     this->declare_parameter<int>("config_frame_repeat", 3);
 
     target_ip_ = this->get_parameter("target_ip").as_string();
@@ -51,6 +53,14 @@ public:
     can_channel_ = normalize_can_channel(this->get_parameter("can_channel").as_string());
     poll_interval_ms_ = this->get_parameter("poll_interval_ms").as_double();
     poll_suppress_after_tx_ms_ = this->get_parameter("poll_suppress_after_tx_ms").as_double();
+    normal_tx_min_interval_ms_ = this->get_parameter("normal_tx_min_interval_ms").as_double();
+    config_tx_min_interval_ms_ = this->get_parameter("config_tx_min_interval_ms").as_double();
+    if (normal_tx_min_interval_ms_ < 0.1) {
+      normal_tx_min_interval_ms_ = 0.1;
+    }
+    if (config_tx_min_interval_ms_ < 0.1) {
+      config_tx_min_interval_ms_ = 0.1;
+    }
     config_frame_repeat_ = this->get_parameter("config_frame_repeat").as_int();
     if (config_frame_repeat_ < 1) {
       config_frame_repeat_ = 1;
@@ -157,14 +167,6 @@ private:
     return "CAN1";
   }
 
-  // パラメータ設定 (0x200..0x203) やモード設定 (0x210) など、取りこぼし厳禁の設定用フレームかどうかを判定
-  static bool is_config_can_id(uint16_t can_id)
-  {
-    uint16_t sub_id = can_id & 0x0FF;
-    // MDD Base ID (例: 0x200, 0x400) に対する +0x00..+0x1F を設定フレームとして扱う
-    return (can_id >= 0x200) && (sub_id < 0x20);
-  }
-
   // STM32 CanDebug (17B) のデコード:
   // offset+0..3: err (uint32 LE), offset+4..7: esr (uint32 LE),
   // offset+8: lec, offset+9: tec, offset+10: rec,
@@ -215,13 +217,25 @@ private:
       active_ch = can_channel_;
     }
 
+    // header.frame_id 末尾の ":config" サフィックスで設定フレームを明示判定する
+    constexpr const char* CONFIG_SUFFIX = ":config";
+    constexpr size_t CONFIG_SUFFIX_LEN = 7;
+    std::string raw_frame_id = msg->header.frame_id;
+    bool explicit_config = false;
+    if (raw_frame_id.size() >= CONFIG_SUFFIX_LEN &&
+        raw_frame_id.compare(raw_frame_id.size() - CONFIG_SUFFIX_LEN, CONFIG_SUFFIX_LEN, CONFIG_SUFFIX) == 0)
+    {
+      explicit_config = true;
+      raw_frame_id.resize(raw_frame_id.size() - CONFIG_SUFFIX_LEN);
+    }
+
     bool send_can1 = false;
     bool send_can2 = false;
-    if (msg->header.frame_id == "can1") {
+    if (raw_frame_id == "can1") {
       send_can1 = true;
-    } else if (msg->header.frame_id == "can2") {
+    } else if (raw_frame_id == "can2") {
       send_can2 = true;
-    } else if (msg->header.frame_id == "both") {
+    } else if (raw_frame_id == "both") {
       send_can1 = true;
       send_can2 = true;
     } else if (active_ch == "can2") {
@@ -275,7 +289,7 @@ private:
     item.payload_len = is_ext ? 30 : 20;
     item.send_can1 = send_can1;
     item.send_can2 = send_can2;
-    item.is_config_frame = !is_ext && is_config_can_id(static_cast<uint16_t>(raw_id));
+    item.is_config_frame = !is_ext && explicit_config;
 
     std::lock_guard<std::mutex> lock(tx_queue_mutex_);
     if (item.is_config_frame) {
@@ -362,14 +376,14 @@ private:
         continue;
       }
 
-      // 1ms刻みでソケット受信を監視しつつ、送信タイミングを制御する
+      // 0.25ms刻みでソケット受信を監視しつつ、1000Hz対応で送信タイミングを制御する
       fd_set read_fds;
       FD_ZERO(&read_fds);
       FD_SET(current_sock, &read_fds);
 
       struct timeval tv;
       tv.tv_sec = 0;
-      tv.tv_usec = 1000; // 1ms
+      tv.tv_usec = 250; // 0.25ms
 
       int ret = select(current_sock + 1, &read_fds, nullptr, nullptr, &tv);
       if (ret < 0) {
@@ -511,11 +525,6 @@ private:
       double since_config_tx_ms = std::chrono::duration<double, std::milli>(
         now - last_config_tx_time).count();
 
-      // STM32の1msタイマー割り込みが確実に前回の eth_recv_data を処理できるよう、最低2.0msの間隔を空ける
-      if (since_last_send_ms < 2.0) {
-        continue;
-      }
-
       uint8_t tx_payload[30];
       size_t item_payload_len = ANALYZER_TX_SIZE;
       bool is_config_tx = false;
@@ -525,13 +534,15 @@ private:
         std::lock_guard<std::mutex> lock(tx_queue_mutex_);
         if (!tx_queue_.empty()) {
           const PendingTxItem& front = tx_queue_.front();
-          // 異なる設定CAN IDへ切り替える際は、前回の設定IDがSTM32で確実に送信完了するよう最低8.0ms保持する
-          bool id_switch_hold = front.is_config_frame &&
-            has_last_sent_config_id &&
+          // 直前が設定フレームで異なるCAN IDへ切り替える際は、STM32側で確実に送信完了するよう最低8.0ms保持する
+          bool id_switch_hold = has_last_sent_config_id &&
             (last_sent_config_id != front.can_id) &&
             (since_config_tx_ms < 8.0);
+          double min_interval_ms = (front.is_config_frame || has_last_sent_config_id)
+            ? config_tx_min_interval_ms_
+            : normal_tx_min_interval_ms_;
 
-          if (!id_switch_hold) {
+          if (!id_switch_hold && since_last_send_ms >= min_interval_ms) {
             PendingTxItem item = tx_queue_.front();
             tx_queue_.pop_front();
             item_payload_len = (item.payload_len == 30) ? 30 : ANALYZER_TX_SIZE;
@@ -540,6 +551,8 @@ private:
             if (item.is_config_frame) {
               has_last_sent_config_id = true;
               last_sent_config_id = item.can_id;
+            } else {
+              has_last_sent_config_id = false;
             }
             should_send_wire = true;
           }
@@ -804,6 +817,8 @@ private:
   std::string can_channel_;
   double poll_interval_ms_;
   double poll_suppress_after_tx_ms_;
+  double normal_tx_min_interval_ms_;
+  double config_tx_min_interval_ms_;
   int config_frame_repeat_;
   std::string last_error_;
   CanHwDiag hw_diag_can1_{};

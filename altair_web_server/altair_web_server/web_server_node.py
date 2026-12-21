@@ -368,7 +368,8 @@ class WebServerROSNode(Node):
         return callback
 
     def _format_raw_can_frame(self, direction: str, msg: Frame) -> str:
-        ch = msg.header.frame_id if msg.header.frame_id else self.active_can_channel
+        raw_ch = (msg.header.frame_id or "").split(":", 1)[0]
+        ch = raw_ch if raw_ch else self.active_can_channel
         dlc = max(0, min(8, int(msg.dlc)))
         hex_str = " ".join(f"{int(b) & 0xFF:02X}" for b in msg.data[:dlc])
         return f"[{direction}] ({ch}) ID: 0x{int(msg.id):03X} [{dlc}] {hex_str}"
@@ -1047,7 +1048,7 @@ async def get_current_config():
     if os.path.exists(config_path):
         with open(config_path, 'r', encoding='utf-8') as f:
             return json.load(f)
-    return {"modules": []}
+    return {"control_rate_hz": 1000, "modules": []}
 
 
 @app.post("/api/config/update")

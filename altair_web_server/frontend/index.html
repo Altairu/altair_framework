@@ -149,6 +149,21 @@
                 <button class="btn btn-secondary" id="btn-disconnect-can" disabled>Disconnect</button>
               </div>
             </div>
+
+            <!-- 通信周期 (Rate) 設定 -->
+            <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border-color); display: flex; align-items: center; justify-content: space-between;">
+              <label for="sel-can-rate" style="font-size: 12px; font-weight: 600; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
+                <i class="fa-solid fa-wave-square"></i> 通信周期 (Rate):
+              </label>
+              <select id="sel-can-rate" class="form-input" style="width: 135px; font-size: 12px; padding: 4px 8px;">
+                <option value="100">100 Hz (10ms)</option>
+                <option value="500">500 Hz (2ms)</option>
+                <option value="1000" selected>1000 Hz (1ms)</option>
+              </select>
+            </div>
+            <div id="hint-can-rate-usb" style="display: none; font-size: 11px; color: #eab308; margin-top: 4px;">
+              <i class="fa-solid fa-triangle-exclamation"></i> USB (slcan) は帯域の都合上 100Hz 推奨です
+            </div>
           </div>
 
           <!-- 動作モードパラメータ送信 -->
@@ -371,7 +386,15 @@
           <div class="glass-card blockly-card" style="width: 100%; position: relative;">
             <div class="blockly-header">
               <h2><i class="fa-solid fa-puzzle-piece"></i> Blockly ビジュアルマクロ作成</h2>
-              <div class="blockly-btn-group">
+              <div class="blockly-btn-group" style="align-items: center; flex-wrap: wrap;">
+                <label for="sel-blockly-rate" style="font-size: 12px; font-weight: 600; color: var(--text-muted); display: inline-flex; align-items: center; gap: 6px;">
+                  <i class="fa-solid fa-wave-square"></i> 制御周期:
+                  <select id="sel-blockly-rate" class="form-input" style="width: 135px; font-size: 12px; padding: 4px 8px;">
+                    <option value="100">100 Hz (10ms)</option>
+                    <option value="500">500 Hz (2ms)</option>
+                    <option value="1000" selected>1000 Hz (1ms)</option>
+                  </select>
+                </label>
                 <button class="btn btn-secondary" id="btn-toggle-code">
                   <i class="fa-solid fa-code"></i> コードを表示
                 </button>

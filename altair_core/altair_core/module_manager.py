@@ -25,6 +25,8 @@ from altair_core.modules.robomas_module import RobomasModulePlugin
 from altair_core.modules.robostride_module import RobStrideModulePlugin
 from altair_core.modules.vesc_module import VescModulePlugin, CAN_PACKET_SET_CURRENT
 
+DEFAULT_CONTROL_RATE_HZ = 1000
+
 
 class ModuleManager(Node):
     def __init__(self):
@@ -109,15 +111,13 @@ class ModuleManager(Node):
         self.cmd_vel_timeout_sec = 0.5
         self.manual_override_window_sec = 0.5
 
+        # 制御通信周期の初期値とタイマー (load_config_and_initialize 内で設定値に応じて生成)
+        self.control_rate_hz = DEFAULT_CONTROL_RATE_HZ
+        self.control_timer = None
+
         # プラグインの自動検出と設定ロード
         discover_module_plugins()
         self.load_config_and_initialize()
-
-        # 10ms周期のCANコマンド送信タイマー (100Hz: マイコンの制御周期およびEthernet-CANの1msポーリングに適合)
-        self.control_timer = self.create_timer(
-            0.01, self.publish_all_control_commands,
-            callback_group=self.callback_group
-        )
 
         self.get_logger().info("Module Manager ノードが起動しました (プラグイン・/cmd_vel・CmdMux対応)。")
 
@@ -207,6 +207,38 @@ class ModuleManager(Node):
 
                 self.module_plugins[name] = plugin
                 self.get_logger().info(f"モジュールプラグインを登録: {name} (タイプ: {mtype}, ID: {base_id_disp})")
+
+            # 制御通信周期の更新と送信タイマーの再生成
+            self.control_rate_hz = self._normalize_control_rate_hz(
+                self.config.get("control_rate_hz", DEFAULT_CONTROL_RATE_HZ)
+            )
+            self._update_control_timer()
+
+    def _normalize_control_rate_hz(self, raw_value) -> int:
+        """control_rate_hz を 1〜1000 の整数に正規化する。不正値や0以下はデフォルト値(1000Hz)を返す。"""
+        try:
+            val = int(round(float(raw_value)))
+        except (TypeError, ValueError):
+            return DEFAULT_CONTROL_RATE_HZ
+        if val <= 0:
+            return DEFAULT_CONTROL_RATE_HZ
+        if val > 1000:
+            return 1000
+        return val
+
+    def _update_control_timer(self):
+        """現在の control_rate_hz に合わせて CAN コマンド送信タイマーを再生成する。"""
+        if self.control_timer is not None:
+            self.destroy_timer(self.control_timer)
+            self.control_timer = None
+        period_sec = 1.0 / float(self.control_rate_hz)
+        self.control_timer = self.create_timer(
+            period_sec, self.publish_all_control_commands,
+            callback_group=self.callback_group
+        )
+        self.get_logger().info(
+            f"CAN制御通信周期を設定しました: {self.control_rate_hz}Hz ({period_sec * 1000.0:.2f}ms)"
+        )
 
     def get_config_path(self):
         """モジュール構成ファイルの絶対パスを探索して返す"""
@@ -464,7 +496,7 @@ class ModuleManager(Node):
 
                 frame = Frame()
                 frame.header.stamp = self.get_clock().now().to_msg()
-                frame.header.frame_id = mod_ch
+                frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
                 frame.id = base_id + idx
                 frame.dlc = 8
                 frame.is_extended = False
@@ -487,7 +519,7 @@ class ModuleManager(Node):
 
             mode_frame = Frame()
             mode_frame.header.stamp = self.get_clock().now().to_msg()
-            mode_frame.header.frame_id = mod_ch
+            mode_frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
             mode_frame.id = base_id + 0x10
             mode_frame.dlc = 4
             mode_frame.is_extended = False
@@ -580,7 +612,7 @@ class ModuleManager(Node):
 
             frame = Frame()
             frame.header.stamp = self.get_clock().now().to_msg()
-            frame.header.frame_id = mod_ch
+            frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
             frame.id = motor_id
             frame.dlc = 8
             frame.is_extended = False
@@ -606,7 +638,7 @@ class ModuleManager(Node):
 
         mode_frame = Frame()
         mode_frame.header.stamp = self.get_clock().now().to_msg()
-        mode_frame.header.frame_id = mod_ch
+        mode_frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
         mode_frame.id = base_id + 0x10
         mode_frame.dlc = 4
         mode_frame.is_extended = False
