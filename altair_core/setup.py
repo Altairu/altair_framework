@@ -29,6 +29,7 @@ setup(
             'module_manager = altair_core.module_manager:main',
             'behavior_runner = altair_core.behavior_runner:main',
             'virtual_can_node = altair_core.virtual_can_node:main',
+            'altair_cli = altair_core.cli_ui:main',
         ],
     },
 )
