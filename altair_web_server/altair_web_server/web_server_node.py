@@ -25,7 +25,7 @@ from altair_core.paths import (
 )
 
 # ROS2 メッセージ・サービス
-from std_msgs.msg import String, Empty
+from std_msgs.msg import Bool, String, Empty
 from sensor_msgs.msg import Joy
 from can_msgs.msg import Frame
 from altair_interfaces.msg import (
@@ -133,6 +133,8 @@ class WebServerROSNode(Node):
 
         # モジュール構成同期用パブリッシャ (操縦PCからNUCへの同期用)
         self.config_sync_pub = self.create_publisher(String, '/altair/config_sync', 10)
+        # 非常停止用パブリッシャ
+        self.estop_pub = self.create_publisher(Bool, '/altair/emergency_stop', 10)
 
         # シミュレータモード連携用 (/odom, ミニマップ, リミットSWトグル)
         self.sim_limit_pub = self.create_publisher(String, '/altair/sim/set_limit_sw', 10)
@@ -1071,6 +1073,17 @@ async def update_current_config(config_data: dict):
         return {"success": True, "message": "設定ファイルを更新しました。"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"保存に失敗しました: {str(e)}")
+
+
+@app.post("/api/system/emergency_stop")
+async def emergency_stop():
+    """非常停止信号を /altair/emergency_stop へ発行"""
+    if not ros_node:
+        raise HTTPException(status_code=500, detail="ROS 2 node not initialized")
+    msg = Bool()
+    msg.data = True
+    ros_node.estop_pub.publish(msg)
+    return {"success": True, "message": "非常停止信号を発行しました。"}
 
 
 @app.post("/api/sim/limit_switch")

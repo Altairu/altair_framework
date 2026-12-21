@@ -1,6 +1,7 @@
 import json
 import os
 import struct
+import threading
 import time
 from pathlib import Path
 from typing import Dict
@@ -82,9 +83,14 @@ class ModuleManager(Node):
         self.module_plugins: Dict[str, BaseModulePlugin] = {}
 
         # 互換性維持およびMDDパラメータ確認用のキャッシュ辞書
+        self._state_lock = threading.RLock()
         self.mdd_feedback_cache = {}
         self.mdd_param_confirmed = {}
         self.mdd_param_sent_at = {}
+        self.mdd_zero_status_count: Dict[str, int] = {}
+        self.mdd_sending_single: set = set()
+        self.mdd_auto_send_last_attempt: Dict[str, float] = {}
+        self.mdd_auto_send_fail_count: Dict[str, int] = {}
         self.mdd_targets = {}
         self.servo_angles = {}
         self.solenoid_valves = {}
@@ -124,49 +130,83 @@ class ModuleManager(Node):
         """
         modules_config.json をロードし、モジュールプラグインおよび動的トピックを構築する
         """
-        for plugin in self.module_plugins.values():
-            plugin.destroy_ros_interfaces()
-        self.module_plugins.clear()
-        self.publishers_dict.clear()
-        self.subscriptions_dict.clear()
-        self.mdd_feedback_cache.clear()
-        self.mdd_param_confirmed.clear()
-        self.mdd_param_sent_at.clear()
+        with self._state_lock:
+            prev_feedback_cache = dict(self.mdd_feedback_cache)
+            prev_param_confirmed = dict(self.mdd_param_confirmed)
+            prev_param_sent_at = dict(self.mdd_param_sent_at)
+            prev_targets = dict(self.mdd_targets)
+            prev_zero_count = dict(self.mdd_zero_status_count)
+            prev_last_attempt = dict(self.mdd_auto_send_last_attempt)
+            prev_fail_count = dict(self.mdd_auto_send_fail_count)
 
-        config_path = self.get_config_path()
-        self.get_logger().info(f"設定ファイルをロード中: {config_path}")
+            for plugin in self.module_plugins.values():
+                plugin.destroy_ros_interfaces()
+            self.module_plugins.clear()
+            self.publishers_dict.clear()
+            self.subscriptions_dict.clear()
+            self.mdd_feedback_cache.clear()
+            self.mdd_param_confirmed.clear()
+            self.mdd_param_sent_at.clear()
+            self.mdd_zero_status_count.clear()
+            self.mdd_auto_send_last_attempt.clear()
+            self.mdd_auto_send_fail_count.clear()
 
-        try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                self.config = json.load(f)
-        except Exception as e:
-            self.get_logger().error(f"設定ファイルの読み込みに失敗しました: {str(e)}")
-            return
+            config_path = self.get_config_path()
+            self.get_logger().info(f"設定ファイルをロード中: {config_path}")
 
-        # 運動学計算器の初期化
-        self.kinematics = ChassisKinematics(self.config)
-        chassis_cfg = self.config.get("chassis", {})
-        self.cmd_vel_timeout_sec = float(chassis_cfg.get("cmd_vel_timeout_sec", 0.5))
-
-        # 各モジュールをプラグインレジストリから生成・初期化
-        for module_cfg in self.config.get('modules', []):
-            name = module_cfg['name']
-            mtype = module_cfg['type']
-            raw_id = str(module_cfg.get('base_id', '0')).strip()
             try:
-                base_id_disp = hex(int(raw_id, 16)) if raw_id.lower().startswith("0x") else raw_id
-            except ValueError:
-                base_id_disp = raw_id
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    self.config = json.load(f)
+            except Exception as e:
+                self.get_logger().error(f"設定ファイルの読み込みに失敗しました: {str(e)}")
+                return
 
-            plugin_cls = get_module_plugin_class(mtype)
-            if plugin_cls is None:
-                self.get_logger().error(f"未登録のモジュールタイプです: '{mtype}' (モジュール名: {name})")
-                continue
+            # 運動学計算器の初期化
+            self.kinematics = ChassisKinematics(self.config)
+            chassis_cfg = self.config.get("chassis", {})
+            self.cmd_vel_timeout_sec = float(chassis_cfg.get("cmd_vel_timeout_sec", 0.5))
 
-            plugin = plugin_cls(self, module_cfg)
-            plugin.setup_ros_interfaces()
-            self.module_plugins[name] = plugin
-            self.get_logger().info(f"モジュールプラグインを登録: {name} (タイプ: {mtype}, ID: {base_id_disp})")
+            # 各モジュールをプラグインレジストリから生成・初期化
+            for module_cfg in self.config.get('modules', []):
+                name = module_cfg['name']
+                mtype = module_cfg['type']
+                raw_id = str(module_cfg.get('base_id', '0')).strip()
+                try:
+                    base_id_disp = hex(int(raw_id, 16)) if raw_id.lower().startswith("0x") else raw_id
+                except ValueError:
+                    base_id_disp = raw_id
+
+                plugin_cls = get_module_plugin_class(mtype)
+                if plugin_cls is None:
+                    self.get_logger().error(f"未登録のモジュールタイプです: '{mtype}' (モジュール名: {name})")
+                    continue
+
+                plugin = plugin_cls(self, module_cfg)
+                plugin.setup_ros_interfaces()
+
+                # 構成更新時にも既存MDDの稼働状態を維持できるようキャッシュを復元する
+                if isinstance(plugin, MddModulePlugin):
+                    if name in prev_feedback_cache:
+                        plugin.feedback_cache = prev_feedback_cache[name]
+                        self.mdd_feedback_cache[name] = plugin.feedback_cache
+                    if name in prev_param_confirmed:
+                        plugin.param_confirmed = prev_param_confirmed[name]
+                        self.mdd_param_confirmed[name] = prev_param_confirmed[name]
+                    if name in prev_param_sent_at:
+                        plugin.param_sent_at = prev_param_sent_at[name]
+                        self.mdd_param_sent_at[name] = prev_param_sent_at[name]
+                    if name in prev_targets:
+                        plugin.targets = list(prev_targets[name])
+                        self.mdd_targets[name] = plugin.targets
+                    if name in prev_zero_count:
+                        self.mdd_zero_status_count[name] = prev_zero_count[name]
+                    if name in prev_last_attempt:
+                        self.mdd_auto_send_last_attempt[name] = prev_last_attempt[name]
+                    if name in prev_fail_count:
+                        self.mdd_auto_send_fail_count[name] = prev_fail_count[name]
+
+                self.module_plugins[name] = plugin
+                self.get_logger().info(f"モジュールプラグインを登録: {name} (タイプ: {mtype}, ID: {base_id_disp})")
 
     def get_config_path(self):
         """モジュール構成ファイルの絶対パスを探索して返す"""
@@ -314,6 +354,191 @@ class ModuleManager(Node):
         except Exception as e:
             self.get_logger().error(f"CAN受信コールバック処理中にエラーが発生しました: {str(e)}")
 
+    def on_mdd_status_rx(self, name: str, raw_status: int, error_code: int, prev_status: int):
+        """
+        MDDのステータス返信 (Base ID + 0x30) を受信した際の確認・リセット検知・自動再送信判定。
+        """
+        should_auto_send = False
+        warn_msg = None
+
+        with self._state_lock:
+            plugin = self.module_plugins.get(name)
+            if raw_status == 1:
+                self.mdd_zero_status_count[name] = 0
+                self.mdd_auto_send_fail_count[name] = 0
+                self.mdd_param_confirmed[name] = True
+                if isinstance(plugin, MddModulePlugin):
+                    plugin.param_confirmed = True
+            else:
+                count = self.mdd_zero_status_count.get(name, 0) + 1
+                self.mdd_zero_status_count[name] = count
+
+                if self.is_sending_params:
+                    return
+
+                auto_send_enabled = bool(self.config.get("auto_send_params", False))
+                now = time.monotonic()
+
+                if auto_send_enabled and not self.emergency_stopped:
+                    # 自動送信モードON時は個別MDDごとに再送信を判定し、他の稼働中MDDは止めない
+                    if name not in self.mdd_sending_single and count >= 3:
+                        sent_at = self.mdd_param_sent_at.get(name, 0.0)
+                        grace_ok = (sent_at <= 0.0) or ((now - sent_at) >= 1.0)
+                        fail_cnt = self.mdd_auto_send_fail_count.get(name, 0)
+                        backoff_sec = 0.0 if fail_cnt == 0 else min(3.0, 0.5 * (2 ** (fail_cnt - 1)))
+                        last_attempt = self.mdd_auto_send_last_attempt.get(name, 0.0)
+                        cooldown_ok = (last_attempt <= 0.0) or ((now - last_attempt) >= backoff_sec)
+
+                        if grace_ok and cooldown_ok:
+                            if isinstance(plugin, MddModulePlugin):
+                                plugin.set_targets_direct([0.0, 0.0, 0.0, 0.0])
+                                plugin.param_confirmed = False
+                            self.mdd_param_confirmed[name] = False
+                            self.mdd_sending_single.add(name)
+                            self.mdd_auto_send_last_attempt[name] = now
+                            should_auto_send = True
+                else:
+                    sent_at = self.mdd_param_sent_at.get(name, 0.0)
+                    in_grace_period = (sent_at > 0.0) and ((now - sent_at) < 1.5)
+                    if not in_grace_period and count >= 10:
+                        was_confirmed = self.mdd_param_confirmed.get(name, False)
+                        if was_confirmed or (prev_status == 1 and self.is_running):
+                            self.mdd_param_confirmed[name] = False
+                            if isinstance(plugin, MddModulePlugin):
+                                plugin.param_confirmed = False
+                            self.is_running = False
+                            for p in self.module_plugins.values():
+                                if isinstance(p, MddModulePlugin):
+                                    p.set_targets_direct([0.0, 0.0, 0.0, 0.0])
+                            warn_msg = (
+                                f"マイコン '{name}' の待機状態へのリセットを検知しました "
+                                f"(エラーコード: 0x{int(error_code):02X})。PC側の制御フラグを安全にリセットしました。"
+                            )
+
+        if warn_msg:
+            self.get_logger().warning(warn_msg)
+            self.publish_ui_log(f"[SYSTEM] {warn_msg}")
+
+        if should_auto_send:
+            threading.Thread(
+                target=self._auto_send_single_mdd,
+                args=(name,),
+                daemon=True,
+            ).start()
+
+    def _auto_send_single_mdd(self, name: str):
+        """
+        単一のMDDに対してバックグラウンドで最新パラメータを自動再送信する。
+        """
+        try:
+            with self._state_lock:
+                if not self.config.get("auto_send_params", False) or self.emergency_stopped or self.is_sending_params:
+                    return
+                mod = next(
+                    (m for m in self.config.get("modules", []) if m.get("name") == name and m.get("type") == "mdd"),
+                    None,
+                )
+                if mod is None:
+                    return
+                base_id = int(str(mod["base_id"]), 16)
+                mod_ch = BaseModulePlugin.normalize_can_channel(mod.get("can_channel", ""))
+                params = dict(mod.get("parameters", {}))
+
+            self.publish_ui_log(
+                f"[AUTO-PARAM] マイコン '{name}' の待機状態を検知したため、最新パラメータを自動送信します..."
+            )
+
+            # 1. M1〜M4のPIDゲインおよび車輪径の送信 (Base ID + 0x00 .. 0x03)
+            for idx, motor_key in enumerate(['m1', 'm2', 'm3', 'm4']):
+                with self._state_lock:
+                    if not self.config.get("auto_send_params", False) or self.emergency_stopped or self.is_sending_params:
+                        return
+                m_param = params.get(motor_key, {"p": 1.0, "i": 0.0, "d": 0.0, "diameter": 100.0, "direction": 1})
+                p_gain = max(-32768, min(32767, int(float(m_param.get('p', 1.0)) * 1000)))
+                i_gain = max(-32768, min(32767, int(float(m_param.get('i', 0.0)) * 1000)))
+                d_gain = max(-32768, min(32767, int(float(m_param.get('d', 0.0)) * 1000)))
+                diameter = float(m_param.get('diameter', 100.0))
+                direction = float(m_param.get('direction', 1.0))
+                diameter_dir = max(-32768, min(32767, int(diameter * direction)))
+                payload = struct.pack('<hhhh', p_gain, i_gain, d_gain, diameter_dir)
+
+                frame = Frame()
+                frame.header.stamp = self.get_clock().now().to_msg()
+                frame.header.frame_id = mod_ch
+                frame.id = base_id + idx
+                frame.dlc = 8
+                frame.is_extended = False
+                frame.is_rtr = False
+                frame.data = list(payload)
+                self.can_tx_pub.publish(frame)
+                time.sleep(0.035)
+
+            # 2. 4chモード設定 (Base ID + 0x10)
+            modes = [
+                int(params.get('m1', {}).get('mode', 0)),
+                int(params.get('m2', {}).get('mode', 0)),
+                int(params.get('m3', {}).get('mode', 0)),
+                int(params.get('m4', {}).get('mode', 0)),
+            ]
+            with self._state_lock:
+                if not self.config.get("auto_send_params", False) or self.emergency_stopped or self.is_sending_params:
+                    return
+                self.mdd_param_sent_at[name] = time.monotonic()
+
+            mode_frame = Frame()
+            mode_frame.header.stamp = self.get_clock().now().to_msg()
+            mode_frame.header.frame_id = mod_ch
+            mode_frame.id = base_id + 0x10
+            mode_frame.dlc = 4
+            mode_frame.is_extended = False
+            mode_frame.is_rtr = False
+            mode_frame.data = modes + [0] * 4
+            self.can_tx_pub.publish(mode_frame)
+            time.sleep(0.040)
+
+            # 3. 起動直後のタイムアウト防止用ゼロ指令と応答待機
+            zero_frame = Frame()
+            zero_frame.header.stamp = self.get_clock().now().to_msg()
+            zero_frame.header.frame_id = mod_ch
+            zero_frame.id = base_id + 0x20
+            zero_frame.dlc = 8
+            zero_frame.is_extended = False
+            zero_frame.is_rtr = False
+            zero_frame.data = [0] * 8
+            self.can_tx_pub.publish(zero_frame)
+
+            wait_start = time.monotonic()
+            confirmed = False
+            while (time.monotonic() - wait_start) < 0.40:
+                time.sleep(0.040)
+                with self._state_lock:
+                    if not self.config.get("auto_send_params", False) or self.emergency_stopped or self.is_sending_params:
+                        return
+                    if self.mdd_param_confirmed.get(name, False):
+                        confirmed = True
+                        break
+                self.can_tx_pub.publish(zero_frame)
+
+            if confirmed:
+                with self._state_lock:
+                    self.mdd_auto_send_fail_count[name] = 0
+                    if not self.emergency_stopped:
+                        self.is_running = True
+                self.publish_ui_log(
+                    f"[AUTO-PARAM] マイコン '{name}' へのパラメータ自動送信が完了しました (Ready)。"
+                )
+            else:
+                with self._state_lock:
+                    fail_cnt = min(self.mdd_auto_send_fail_count.get(name, 0) + 1, 4)
+                    self.mdd_auto_send_fail_count[name] = fail_cnt
+                if fail_cnt == 1 or fail_cnt == 4:
+                    self.publish_ui_log(
+                        f"[AUTO-PARAM] マイコン '{name}' の起動応答がタイムアウトしました (連続失敗: {fail_cnt})。再試行します。"
+                    )
+        finally:
+            with self._state_lock:
+                self.mdd_sending_single.discard(name)
+
     # --- 4. 複数MDD構成時のKeepaliveおよび個別MDDパラメータ送信ヘルパー ---
     def send_keepalive_to_mdds(self, mdd_modules):
         """他のMDDのパラメータ送信中に、既に制御開始したMDDがCAN受信タイムアウト(500ms)しないよう0x22xを送る"""
@@ -412,6 +637,9 @@ class ModuleManager(Node):
 
         self.is_sending_params = True
         self.emergency_stopped = False
+        with self._state_lock:
+            self.mdd_auto_send_fail_count.clear()
+            self.mdd_zero_status_count.clear()
         try:
             config_path = self.get_config_path()
             if os.path.exists(config_path):

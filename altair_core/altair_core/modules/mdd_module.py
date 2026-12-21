@@ -97,8 +97,8 @@ class MddModulePlugin(BaseModulePlugin):
         self.node.mdd_targets[self.name] = self.targets
 
     def build_periodic_tx_frames(self, is_running: bool) -> List[Frame]:
-        # 制御実行中(is_running == True)でないときは、不要なバス負荷と上書きを避けるため0x220を送信しない
-        if not is_running:
+        # 制御実行中(is_running == True)でないとき、または対象MDDへ個別自動送信中のときは0x220を送信しない
+        if not is_running or self.name in self.node.mdd_sending_single:
             return []
 
         targets = self.targets
@@ -135,7 +135,9 @@ class MddModulePlugin(BaseModulePlugin):
             raw_status = int(data[5])
             self.feedback_cache["system_status"] = raw_status
 
-            if raw_status == 1:
+            if hasattr(self.node, "on_mdd_status_rx"):
+                self.node.on_mdd_status_rx(self.name, raw_status, data[4], prev_status)
+            elif raw_status == 1:
                 self.param_confirmed = True
                 self.node.mdd_param_confirmed[self.name] = True
             else:

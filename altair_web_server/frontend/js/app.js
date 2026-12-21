@@ -48,6 +48,7 @@ document.addEventListener("DOMContentLoaded", () => {
     btnEmergencyStop: document.getElementById("btn-emergency-stop"),
 
     // パラメータ・モジュール管理
+    chkAutoSendParams: document.getElementById("chk-auto-send-params"),
     btnSendParams: document.getElementById("btn-send-params"),
     lblControlModeStatus: document.getElementById("control-mode-status"),
     modulesContainer: document.getElementById("modules-container"),
@@ -1062,6 +1063,10 @@ document.addEventListener("DOMContentLoaded", () => {
       const res = await fetch("/api/config");
       state.config = await res.json();
 
+      if (el.chkAutoSendParams) {
+        el.chkAutoSendParams.checked = Boolean(state.config.auto_send_params);
+      }
+
       renderModuleCards();
       updateCanFilterSelectOptions();
     } catch (err) {
@@ -1694,6 +1699,20 @@ document.addEventListener("DOMContentLoaded", () => {
       // 車輪直径 (diameter) 変更イベントリスナーの追加
       const wheelInputs = document.querySelectorAll(`.input-mdd-wheel[data-module="${mod.name}"]`);
       wheelInputs.forEach(input => {
+        input.addEventListener("input", (e) => {
+          const motorIdx = e.target.getAttribute("data-motor");
+          const wheelVal = parseFloat(e.target.value);
+          if (!Number.isFinite(wheelVal)) return;
+          const moduleObj = state.config.modules.find(m => m.name === mod.name);
+          if (moduleObj) {
+            if (!moduleObj.parameters) moduleObj.parameters = {};
+            if (!moduleObj.parameters[`m${motorIdx}`]) {
+              moduleObj.parameters[`m${motorIdx}`] = { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 };
+            }
+            moduleObj.parameters[`m${motorIdx}`].diameter = wheelVal;
+            scheduleSaveConfigToServer();
+          }
+        });
         input.addEventListener("change", async (e) => {
           const motorIdx = e.target.getAttribute("data-motor");
           const wheelVal = parseFloat(e.target.value) || 100.0;
@@ -1707,6 +1726,10 @@ document.addEventListener("DOMContentLoaded", () => {
             moduleObj.parameters[`m${motorIdx}`].diameter = wheelVal;
 
             // 設定ファイルを自動保存
+            if (configSaveTimer) {
+              clearTimeout(configSaveTimer);
+              configSaveTimer = null;
+            }
             await saveConfigToServer();
           }
         });
@@ -1715,6 +1738,26 @@ document.addEventListener("DOMContentLoaded", () => {
       // PID値変更イベントリスナーの追加
       const pidInputs = document.querySelectorAll(`.input-mdd-p[data-module="${mod.name}"], .input-mdd-i[data-module="${mod.name}"], .input-mdd-d[data-module="${mod.name}"]`);
       pidInputs.forEach(input => {
+        input.addEventListener("input", (e) => {
+          const motorIdx = e.target.getAttribute("data-motor");
+          const val = parseFloat(e.target.value);
+          if (!Number.isFinite(val)) return;
+          const moduleObj = state.config.modules.find(m => m.name === mod.name);
+          if (moduleObj) {
+            if (!moduleObj.parameters) moduleObj.parameters = {};
+            if (!moduleObj.parameters[`m${motorIdx}`]) {
+              moduleObj.parameters[`m${motorIdx}`] = { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 };
+            }
+            if (e.target.classList.contains("input-mdd-p")) {
+              moduleObj.parameters[`m${motorIdx}`].p = val;
+            } else if (e.target.classList.contains("input-mdd-i")) {
+              moduleObj.parameters[`m${motorIdx}`].i = val;
+            } else if (e.target.classList.contains("input-mdd-d")) {
+              moduleObj.parameters[`m${motorIdx}`].d = val;
+            }
+            scheduleSaveConfigToServer();
+          }
+        });
         input.addEventListener("change", async (e) => {
           const motorIdx = e.target.getAttribute("data-motor");
           const moduleObj = state.config.modules.find(m => m.name === mod.name);
@@ -1734,6 +1777,10 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             // 設定ファイルを自動保存
+            if (configSaveTimer) {
+              clearTimeout(configSaveTimer);
+              configSaveTimer = null;
+            }
             await saveConfigToServer();
           }
         });
@@ -2365,11 +2412,21 @@ document.addEventListener("DOMContentLoaded", () => {
             el.lblControlModeStatus.innerHTML = 'ステータス: <span class="badge badge-success">制御実行中 (Control Mode)</span>';
           }
         } else if (data.system_status === 0 && (state.controlMode === "CONTROL" || prevStatus === 1)) {
-          state.controlMode = "SETUP";
-          if (el.lblControlModeStatus) {
-            el.lblControlModeStatus.innerHTML = 'ステータス: <span class="badge badge-warning">パラメータ未送信 (待機中)</span>';
+          if (state.config?.auto_send_params) {
+            state.controlMode = "SENDING";
+            if (el.lblControlModeStatus) {
+              el.lblControlModeStatus.innerHTML = 'ステータス: <span class="badge badge-warning">自動再送信中 (Auto Send)...</span>';
+            }
+            if (prevStatus === 1) {
+              appendTerminalLog(el.behaviorTerminal, `[SYSTEM] マイコン '${name}' の待機状態へのリセットを検知しました。自動送信モードにより最新パラメータを再送信します。`, "system-msg");
+            }
+          } else {
+            state.controlMode = "SETUP";
+            if (el.lblControlModeStatus) {
+              el.lblControlModeStatus.innerHTML = 'ステータス: <span class="badge badge-warning">パラメータ未送信 (待機中)</span>';
+            }
+            appendTerminalLog(el.behaviorTerminal, `[SYSTEM] マイコン '${name}' の待機状態（パラメータ設定モード）へのリセットを検知しました。パラメータを再送信してください。`, "system-msg");
           }
-          appendTerminalLog(el.behaviorTerminal, `[SYSTEM] マイコン '${name}' の待機状態（パラメータ設定モード）へのリセットを検知しました。パラメータを再送信してください。`, "system-msg");
         }
       }
     }
@@ -2545,8 +2602,19 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
+  // 自動送信モードトグル
+  if (el.chkAutoSendParams) {
+    el.chkAutoSendParams.addEventListener("change", async () => {
+      state.config.auto_send_params = Boolean(el.chkAutoSendParams.checked);
+      await saveConfigToServer();
+      const statusText = state.config.auto_send_params ? "ON" : "OFF";
+      appendTerminalLog(el.behaviorTerminal, `[SYSTEM] パラメータ自動送信モードを ${statusText} に切り替えました。`, "system-msg");
+    });
+  }
+
   // パラメータ送信 ＆ 全マイコン応答待機 ＆ 制御開始
   el.btnSendParams.addEventListener("click", async () => {
+    await flushPendingConfigSave();
     state.isSendingParams = true;
     state.controlMode = "SENDING";
     if (el.lblControlModeStatus) {
@@ -3199,11 +3267,31 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     });
 
-    // 動作プログラムの強制終了
-    await fetch("/api/behavior/stop", { method: "POST" });
+    // 動作プログラムの強制終了とバックエンド非常停止フラグの有効化
+    await fetch("/api/behavior/stop", { method: "POST" }).catch(() => {});
+    await fetch("/api/system/emergency_stop", { method: "POST" }).catch(() => {});
   });
 
-  // 設定保存用APIの呼び出し
+  // 設定保存用APIの呼び出し (デバウンス対応)
+  let configSaveTimer = null;
+  function scheduleSaveConfigToServer() {
+    if (configSaveTimer) {
+      clearTimeout(configSaveTimer);
+    }
+    configSaveTimer = setTimeout(() => {
+      configSaveTimer = null;
+      saveConfigToServer();
+    }, 200);
+  }
+
+  async function flushPendingConfigSave() {
+    if (configSaveTimer) {
+      clearTimeout(configSaveTimer);
+      configSaveTimer = null;
+      await saveConfigToServer();
+    }
+  }
+
   async function saveConfigToServer() {
     try {
       await fetch("/api/config/update", {
