@@ -1,5 +1,6 @@
 // C++ 標準ヘッダー
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -385,9 +386,10 @@ private:
         // 既に接続されている場合で、ポート指定が同じまたはauto_connectの場合は無視する
         if (request->auto_connect || request->port == active_port_) {
           RCLCPP_INFO(this->get_logger(), "既に接続されています。再接続をスキップします。");
-        response->success = true;
-        response->message = "既に接続されています。";
-        return;
+          response->success = true;
+          response->message = "既に接続されています。";
+          return;
+        }
       }
     }
 
@@ -398,6 +400,7 @@ private:
     if (success) {
       response->message = "接続成功: can0 が正常に起動しました。";
     } else {
+      std::lock_guard<std::mutex> lock(socket_mutex_);
       response->message = "接続失敗: " + last_error_;
     }
   }
