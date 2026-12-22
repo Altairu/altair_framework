@@ -1260,14 +1260,49 @@ document.addEventListener("DOMContentLoaded", () => {
               </div>
             </div>
           </div>
+          <!-- チャンネル別 v2 クイック操作 & 最大PWM -->
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:4px; margin-top:6px; flex-wrap:wrap;">
+            <label style="font-size:10px; color:var(--text-muted); display:flex; align-items:center; gap:3px;">
+              PWM上限
+              <input type="number" class="form-input form-input-sm input-mdd-maxpwm" data-module="${mod.name}" data-motor="${i}" min="0" max="99" step="1" value="${motorParam.max_pwm ?? 99}" style="width:46px; padding:1px 4px; font-size:11px;">%
+            </label>
+            <div style="display:flex; gap:4px;">
+              <button type="button" class="btn btn-secondary btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="1" data-mask="${1 << (i - 1)}" title="M${i}エンコーダをプリセット角度にリセット" style="padding:2px 6px; font-size:10px;">Enc 0</button>
+              <button type="button" class="btn btn-secondary btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="2" data-mask="${1 << (i - 1)}" title="M${i} PID内部状態をリセット" style="padding:2px 6px; font-size:10px;">PID Rst</button>
+              <button type="button" class="btn btn-secondary btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="3" data-mask="${1 << (i - 1)}" title="M${i}エンコーダとPIDを同時リセット" style="padding:2px 6px; font-size:10px;">両方Rst</button>
+            </div>
+          </div>
         </div>`;
     }
 
     const paramTableHtml = `
       <div class="mdd-params-table-wrapper mt-3">
-        <h4 style="font-size: 12px; margin-bottom: 8px; font-weight: 600;"><i class="fa-solid fa-gears"></i> PID & Mode Settings</h4>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <h4 style="font-size: 12px; margin: 0; font-weight: 600;"><i class="fa-solid fa-gears"></i> PID & Mode Settings</h4>
+          <button type="button" class="btn btn-primary btn-xs btn-mdd-apply-live" data-module="${mod.name}" title="現在のPID・方向・最大PWM・モードを運転中マイコンへ即時反映" style="padding:2px 8px; font-size:11px;">
+            <i class="fa-solid fa-bolt"></i> 運転中反映
+          </button>
+        </div>
         <div class="mdd-motors-list">
           ${paramsCardsHtml}
+        </div>
+      </div>
+
+      <!-- MDD v2 クイック操作パネル -->
+      <div class="mdd-quick-actions mt-3" style="padding:8px; border:1px solid var(--border-color, #e2e8f0); border-radius:8px; background:var(--surface-alt, #f8fafc);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:6px; flex-wrap:wrap;">
+          <h4 style="font-size:12px; margin:0; font-weight:600;"><i class="fa-solid fa-rotate-left"></i> MDD v2 クイック操作</h4>
+          <label style="font-size:11px; color:var(--text-muted); display:flex; align-items:center; gap:4px;">
+            プリセット
+            <input type="number" class="form-input form-input-sm input-mdd-preset" data-module="${mod.name}" value="0" step="1" style="width:62px; padding:1px 4px; font-size:11px;">
+            <span>deg</span>
+          </label>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="1" data-mask="15" style="font-size:11px;">全Encリセット</button>
+          <button type="button" class="btn btn-secondary btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="2" data-mask="15" style="font-size:11px;">全PIDリセット</button>
+          <button type="button" class="btn btn-secondary btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="3" data-mask="15" style="font-size:11px;">全同時リセット</button>
+          <button type="button" class="btn btn-danger btn-xs btn-mdd-cmd" data-module="${mod.name}" data-cmd="4" data-mask="15" style="font-size:11px;">待機停止 (E-Stop)</button>
         </div>
       </div>`;
 
@@ -1598,6 +1633,79 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       // モード変更イベントリスナーの追加
+      // MDD v2 リセット・緊急停止コマンドボタン
+      const cmdButtons = document.querySelectorAll(`.btn-mdd-cmd[data-module="${mod.name}"]`);
+      cmdButtons.forEach(btn => {
+        btn.addEventListener("click", () => {
+          const cmdType = parseInt(btn.getAttribute("data-cmd"), 10);
+          const chMask = parseInt(btn.getAttribute("data-mask"), 10);
+          const presetInput = document.querySelector(`.input-mdd-preset[data-module="${mod.name}"]`);
+          const presetDeg = presetInput ? (parseFloat(presetInput.value) || 0.0) : 0.0;
+          if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+            state.ws.send(JSON.stringify({
+              type: "mdd_control_cmd",
+              name: mod.name,
+              cmd_type: cmdType,
+              ch_mask: chMask,
+              preset_deg: presetDeg
+            }));
+          }
+          const cmdNames = { 1: "Encリセット", 2: "PIDリセット", 3: "同時リセット", 4: "待機停止(E-Stop)" };
+          appendSystemLog(`[MDD] ${mod.name}: ${cmdNames[cmdType] || cmdType} 送信 (mask=0x${chMask.toString(16).toUpperCase()}, preset=${presetDeg}deg)`);
+        });
+      });
+
+      // MDD v2 運転中パラメータ即時反映ボタン
+      const applyLiveBtn = document.querySelector(`.btn-mdd-apply-live[data-module="${mod.name}"]`);
+      if (applyLiveBtn) {
+        applyLiveBtn.addEventListener("click", () => {
+          const moduleObj = state.config.modules.find(m => m.name === mod.name);
+          if (!moduleObj || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+          const params = moduleObj.parameters || {};
+          const modes = [];
+          for (let ch = 1; ch <= 4; ch++) {
+            const mp = params[`m${ch}`] || { p: 10.0, i: 0.0, d: 0.0, direction: 1, mode: 0, max_pwm: 99 };
+            modes.push(parseInt(mp.mode ?? 0, 10));
+            state.ws.send(JSON.stringify({
+              type: "mdd_set_pid",
+              name: mod.name,
+              channel: ch,
+              p: parseFloat(mp.p ?? 0.0),
+              i: parseFloat(mp.i ?? 0.0),
+              d: parseFloat(mp.d ?? 0.0),
+              direction: parseInt(mp.direction ?? 1, 10),
+              max_pwm: parseInt(mp.max_pwm ?? 99, 10)
+            }));
+          }
+          state.ws.send(JSON.stringify({
+            type: "mdd_set_mode",
+            name: mod.name,
+            modes,
+            enable: true
+          }));
+          appendSystemLog(`[MDD] ${mod.name}: 現在のPID/方向/最大PWM/モードを運転中反映しました`);
+        });
+      }
+
+      // MDD v2 最大PWM入力
+      const maxPwmInputs = document.querySelectorAll(`.input-mdd-maxpwm[data-module="${mod.name}"]`);
+      maxPwmInputs.forEach(inp => {
+        inp.addEventListener("change", async (e) => {
+          const motorIdx = e.target.getAttribute("data-motor");
+          const val = Math.max(0, Math.min(99, parseInt(e.target.value, 10) || 0));
+          e.target.value = val;
+          const moduleObj = state.config.modules.find(m => m.name === mod.name);
+          if (moduleObj) {
+            if (!moduleObj.parameters) moduleObj.parameters = {};
+            if (!moduleObj.parameters[`m${motorIdx}`]) {
+              moduleObj.parameters[`m${motorIdx}`] = { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 };
+            }
+            moduleObj.parameters[`m${motorIdx}`].max_pwm = val;
+            await saveConfigToServer();
+          }
+        });
+      });
+
       const modeSelects = document.querySelectorAll(`.select-mdd-mode[data-module="${mod.name}"]`);
       modeSelects.forEach(sel => {
         sel.addEventListener("change", async (e) => {
@@ -1616,21 +1724,21 @@ document.addEventListener("DOMContentLoaded", () => {
             const valEl = document.getElementById(`val-${mod.name}-m${motorIdx}`);
             const slider = document.getElementById(`range-${mod.name}-m${motorIdx}`);
 
-            let min = -10;
-            let max = 10;
-            let step = 0.1;
-            let unit = "rps";
+            let min = -99;
+            let max = 99;
+            let step = 1;
+            let unit = "%";
 
             if (modeVal === 1) {
-              min = -360;
-              max = 360;
+              min = -20;
+              max = 20;
+              step = 0.1;
+              unit = "rps";
+            } else if (modeVal === 2) {
+              min = -3600;
+              max = 3600;
               step = 1;
               unit = "deg";
-            } else if (modeVal === 2) {
-              min = -1000;
-              max = 1000;
-              step = 1;
-              unit = "mm";
             }
 
             if (slider) {
@@ -3003,7 +3111,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // モジュール種類ごとの初期値定義
   const MODULE_TYPE_DEFAULTS = {
-    mdd: { name: "MDD1", base_id: "0x200" },
+    mdd: { name: "MDD1", base_id: "1" },
     servo: { name: "Servo1", base_id: "0x100" },
     solenoid: { name: "SV1", base_id: "0x300" },
     robomas: { name: "RM1", base_id: "1" },
