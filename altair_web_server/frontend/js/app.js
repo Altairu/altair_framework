@@ -3431,6 +3431,16 @@ document.addEventListener("DOMContentLoaded", () => {
     // 全指令を停止するために WebSocket に停止要求を一括送信
     state.config.modules.forEach(mod => {
       if (mod.type === "mdd") {
+        for (let i = 1; i <= 4; i++) {
+          const slider = document.getElementById(`range-${mod.name}-m${i}`);
+          const valEl = document.getElementById(`val-${mod.name}-m${i}`);
+          if (slider) slider.value = 0;
+          if (valEl) {
+            const mode = mod.parameters?.[`m${i}`]?.mode ?? 0;
+            const unit = mode === 0 ? "%" : mode === 1 ? "rps" : "deg";
+            valEl.textContent = `0.0 ${unit}`;
+          }
+        }
         if (state.ws && state.ws.readyState === WebSocket.OPEN) {
           state.ws.send(JSON.stringify({ type: "mdd_cmd", name: mod.name, targets: [0, 0, 0, 0] }));
         }
@@ -3466,8 +3476,13 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // 動作プログラムの強制終了とバックエンド非常停止フラグの有効化
+    state.isRunning = false;
+    if (el.lblControlModeStatus) {
+      el.lblControlModeStatus.innerHTML = 'ステータス: <span class="badge badge-danger">非常停止 / 待機中 (Setup Mode)</span>';
+    }
     await fetch("/api/behavior/stop", { method: "POST" }).catch(() => {});
     await fetch("/api/system/emergency_stop", { method: "POST" }).catch(() => {});
+    showNotification("非常停止を実行し、全目標値を 0 にリセットしました。", "error");
   });
 
   // 設定保存用APIの呼び出し (デバウンス対応)
@@ -5387,6 +5402,46 @@ if __name__ == '__main__':
       `;
     });
     container.innerHTML = html || '<div class="placeholder-text">サーボモジュールなし</div>';
+  }
+
+  // トースト通知ヘルパー (Simulator 等から使用)
+  function showNotification(message, type = "info") {
+    let container = document.getElementById("altair-toast-container");
+    if (!container) {
+      container = document.createElement("div");
+      container.id = "altair-toast-container";
+      container.className = "altair-toast-container";
+      document.body.appendChild(container);
+    }
+    const toast = document.createElement("div");
+    toast.className = `altair-toast ${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    if (el.behaviorTerminal) {
+      appendTerminalLog(el.behaviorTerminal, `[UI] ${message}`, type === "error" ? "error-msg" : "system-msg");
+    }
+    setTimeout(() => {
+      toast.remove();
+    }, 3000);
+  }
+
+  // 狭幅表示用サイドバードロワー制御
+  const btnMobileMenu = document.getElementById("btn-mobile-menu");
+  const sidebarEl = document.querySelector(".sidebar");
+  const sidebarBackdrop = document.getElementById("sidebar-backdrop");
+  function closeMobileSidebar() {
+    if (sidebarEl) sidebarEl.classList.remove("open");
+    if (sidebarBackdrop) sidebarBackdrop.classList.remove("open");
+  }
+  if (btnMobileMenu && sidebarEl && sidebarBackdrop) {
+    btnMobileMenu.addEventListener("click", () => {
+      sidebarEl.classList.toggle("open");
+      sidebarBackdrop.classList.toggle("open");
+    });
+    sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+    document.querySelectorAll(".sidebar-menu .menu-item").forEach(item => {
+      item.addEventListener("click", closeMobileSidebar);
+    });
   }
 
   // 位置リセット & 軌跡クリアボタンのリスナー

@@ -61,13 +61,21 @@
       </div>
     </aside>
 
+    <!-- 狭幅表示用サイドバー背景 -->
+    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
     <!-- メインコンテンツエリア -->
     <main class="main-content">
 
       <!-- ヘッダー -->
       <header class="main-header">
         <div class="header-title">
-          <h1 id="page-title">Dashboard</h1>
+          <div class="header-title-row">
+            <button type="button" class="btn-mobile-menu" id="btn-mobile-menu" aria-label="メニューを開く">
+              <i class="fa-solid fa-bars"></i>
+            </button>
+            <h1 id="page-title">Dashboard</h1>
+          </div>
           <p class="subtitle">Altair Module System 一括管理コンソール</p>
         </div>
 
@@ -741,7 +749,7 @@
           <!-- 左側: 2D ミニマップ -->
           <div class="sim-map-card glass-card">
             <div class="card-header">
-              <div class="card-title">
+              <div class="card-title sim-map-title">
                 <i class="fa-solid fa-map-location-dot"></i> 2D Field Mini-Map (オドメトリ可視化)
               </div>
               <div class="sim-coord-badges">
