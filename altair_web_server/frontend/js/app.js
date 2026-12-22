@@ -5442,6 +5442,11 @@ if __name__ == '__main__':
     document.querySelectorAll(".sidebar-menu .menu-item").forEach(item => {
       item.addEventListener("click", closeMobileSidebar);
     });
+    window.addEventListener("resize", () => {
+      if (window.innerWidth > 992) {
+        closeMobileSidebar();
+      }
+    });
   }
 
   // 位置リセット & 軌跡クリアボタンのリスナー

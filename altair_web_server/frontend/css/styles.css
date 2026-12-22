@@ -129,6 +129,19 @@ body {
   display: block;
 }
 
+/* --- 4. サイドバー / ナビゲーション --- */
+.sidebar {
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-color);
+  padding: 30px 24px;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
 @media (max-width: 992px) {
   .app-container {
     grid-template-columns: 1fr;
@@ -151,19 +164,6 @@ body {
   .sidebar.open {
     transform: translateX(0);
   }
-}
-
-/* --- 4. サイドバー / ナビゲーション --- */
-.sidebar {
-  background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-color);
-  padding: 30px 24px;
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-  position: sticky;
-  top: 0;
-  z-index: 10;
 }
 
 .sidebar-logo {
@@ -279,6 +279,7 @@ body {
   color: var(--text-muted);
   margin-top: 2px;
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .header-status-panel {
@@ -1430,20 +1431,24 @@ body {
 .code-drawer {
   position: fixed;
   top: 0;
-  right: -520px;
+  right: 0;
   width: 520px;
+  max-width: 92vw;
   height: 100vh;
   background: #ffffff;
   border-left: 1px solid var(--border-color);
   box-shadow: -4px 0 24px rgba(60, 64, 67, 0.25);
   z-index: 1000;
-  transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), visibility 0.3s;
   display: flex;
   flex-direction: column;
 }
 
 .code-drawer.open {
-  right: 0;
+  transform: translateX(0);
+  visibility: visible;
 }
 
 .code-drawer-header {
@@ -2193,6 +2198,11 @@ body {
 }
 
 /* GUI修正用ヘルパースタイル */
+.sim-map-card .card-header {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
 .sim-map-title {
   padding-left: 8px;
 }
@@ -2202,8 +2212,21 @@ body {
   flex-shrink: 0;
 }
 
-#can-test-data {
+#can-test-bytes {
   min-width: 240px;
+  flex: 1 1 240px;
+}
+
+.can-stream-panel .terminal-line,
+.can-stream-panel pre,
+.can-stream-panel .can-log-row {
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+#view-automation {
+  overflow-x: hidden;
 }
 
 .altair-toast-container {
