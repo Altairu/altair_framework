@@ -113,7 +113,9 @@ class WebServerROSNode(Node):
         )
 
         # 汎用的に動的生成されたMDDフィードバックをキャプチャするサブスクライバ
+        self._sub_lock = threading.Lock()
         self.mdd_feedbacks = {}
+        self.mdd_feedback_types = {}
 
         # サービスクライアントの作成
         self.get_ports_client = self.create_client(GetAvailablePorts, '/altair/can/get_ports')
@@ -122,6 +124,7 @@ class WebServerROSNode(Node):
         self.start_control_client = self.create_client(TriggerControl, '/altair/start_control')
         self.start_behavior_client = self.create_client(StartBehavior, '/altair/behavior/start')
         self.stop_behavior_client = self.create_client(Trigger, '/altair/behavior/stop')
+        self.reload_config_client = self.create_client(Trigger, '/altair/reload_config')
 
         # パブリッシャ辞書 (ブラウザからの操作指令をROS2トピックへ投げる用)
         self.publishers_dict = {}
@@ -150,63 +153,70 @@ class WebServerROSNode(Node):
     def sync_mdd_subscriptions(self):
         """
         modules_config.json のモジュール定義に基づいて、
-        自動的に各MDDモジュールのフィードバックトピックをサブスクライブする
+        フィードバックトピックのサブスクライバを差分同期する。
+        不要になったトピックや種別が変わったトピックは destroy_subscription() で確実に破棄する。
         """
         config_path = self.get_config_path()
         if not os.path.exists(config_path):
             return
 
-        try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
+        with self._sub_lock:
+            try:
+                with open(config_path, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
 
-            for module in config.get('modules', []):
-                if module['type'] == 'mdd':
-                    name = module['name']
-                    topic = f"/altair/{name}/feedback"
+                desired = {}
+                for module in config.get('modules', []):
+                    mtype = module.get('type')
+                    if mtype in ('mdd', 'robomas', 'robostride', 'vesc'):
+                        name = module['name']
+                        topic = f"/altair/{name}/feedback"
+                        desired[topic] = (mtype, name)
 
-                    if topic not in self.mdd_feedbacks:
+                # 設定から削除されたトピックや種別が変わったトピックの既存サブスクリプションを破棄
+                for topic in list(self.mdd_feedbacks.keys()):
+                    want = desired.get(topic)
+                    if want is None or self.mdd_feedback_types.get(topic) != want[0]:
+                        old_sub = self.mdd_feedbacks.pop(topic)
+                        self.mdd_feedback_types.pop(topic, None)
+                        self.destroy_subscription(old_sub)
+                        self.get_logger().info(f"[WebNode] フィードバック購読を解除: {topic}")
+
+                # 新規または種別変更されたトピックのサブスクリプションを作成
+                for topic, (mtype, name) in desired.items():
+                    if topic in self.mdd_feedbacks:
+                        continue
+                    if mtype == 'mdd':
                         self.get_logger().info(f"[WebNode] MDDフィードバック購読を開始: {topic}")
                         self.mdd_feedbacks[topic] = self.create_subscription(
                             MddFeedback, topic,
                             self.make_mdd_feedback_callback(name), 10,
                             callback_group=self.callback_group
                         )
-                elif module['type'] == 'robomas':
-                    name = module['name']
-                    topic = f"/altair/{name}/feedback"
-
-                    if topic not in self.mdd_feedbacks:
+                    elif mtype == 'robomas':
                         self.get_logger().info(f"[WebNode] RoboMasterフィードバック購読を開始: {topic}")
                         self.mdd_feedbacks[topic] = self.create_subscription(
                             RobomasFeedback, topic,
                             self.make_robomas_feedback_callback(name), 10,
                             callback_group=self.callback_group
                         )
-                elif module['type'] == 'robostride':
-                    name = module['name']
-                    topic = f"/altair/{name}/feedback"
-
-                    if topic not in self.mdd_feedbacks:
+                    elif mtype == 'robostride':
                         self.get_logger().info(f"[WebNode] RobStrideフィードバック購読を開始: {topic}")
                         self.mdd_feedbacks[topic] = self.create_subscription(
                             RobStrideFeedback, topic,
                             self.make_robostride_feedback_callback(name), 10,
                             callback_group=self.callback_group
                         )
-                elif module['type'] == 'vesc':
-                    name = module['name']
-                    topic = f"/altair/{name}/feedback"
-
-                    if topic not in self.mdd_feedbacks:
+                    elif mtype == 'vesc':
                         self.get_logger().info(f"[WebNode] VESCフィードバック購読を開始: {topic}")
                         self.mdd_feedbacks[topic] = self.create_subscription(
                             VescFeedback, topic,
                             self.make_vesc_feedback_callback(name), 10,
                             callback_group=self.callback_group
                         )
-        except Exception as e:
-            self.get_logger().error(f"MDDトピック同期失敗: {str(e)}")
+                    self.mdd_feedback_types[topic] = mtype
+            except Exception as e:
+                self.get_logger().error(f"MDDトピック同期失敗: {str(e)}")
 
     def make_mdd_feedback_callback(self, name):
         def callback(msg):
@@ -948,12 +958,10 @@ async def load_profile(name: str):
         sync_msg = String()
         sync_msg.data = json.dumps(config_data, ensure_ascii=False)
         ros_node.config_sync_pub.publish(sync_msg)
-        std_srv = ros_node.create_client(Trigger, '/altair/reload_config')
-        if std_srv.wait_for_service(timeout_sec=1.0):
+        if ros_node.reload_config_client.wait_for_service(timeout_sec=1.0):
             req = Trigger.Request()
-            std_srv.call_async(req)
+            ros_node.reload_config_client.call_async(req)
 
-        ros_node.mdd_feedbacks.clear()
         ros_node.sync_mdd_subscriptions()
 
         return {"success": True, "message": f"プロファイル '{name}' を正常に適用しました。"}
@@ -1016,12 +1024,10 @@ async def update_current_config(config_data: dict):
         sync_msg.data = json.dumps(config_data, ensure_ascii=False)
         ros_node.config_sync_pub.publish(sync_msg)
 
-        std_srv = ros_node.create_client(Trigger, '/altair/reload_config')
-        if std_srv.wait_for_service(timeout_sec=1.0):
+        if ros_node.reload_config_client.wait_for_service(timeout_sec=1.0):
             req = Trigger.Request()
-            std_srv.call_async(req)
+            ros_node.reload_config_client.call_async(req)
 
-        ros_node.mdd_feedbacks.clear()
         ros_node.sync_mdd_subscriptions()
 
         return {"success": True, "message": "設定ファイルを更新しました。"}
