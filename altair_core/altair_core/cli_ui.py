@@ -35,7 +35,7 @@ DEFAULT_RATE_HZ = 1000
 BLOCKLY_SCRIPT_NAME = "blockly_behavior.py"
 MODULE_TYPES = ("mdd", "servo", "solenoid", "robomas", "robostride", "vesc")
 DEFAULT_BASE_IDS = {
-    "mdd": "0x200",
+    "mdd": "1",
     "servo": "0x100",
     "solenoid": "0x300",
     "robomas": "1",

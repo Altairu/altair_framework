@@ -212,7 +212,7 @@ class VirtualCanNode(Node):
 
         # 運動学 & オドメトリ状態
         self.kinematics: Optional[ChassisKinematics] = None
-        self.drive_mdd_base_id: int = 0x200
+        self.drive_mdd_base_id: int = 1
         self.robot_x: float = 0.0
         self.robot_y: float = 0.0
         self.robot_theta: float = 0.0  # rad
@@ -266,13 +266,16 @@ class VirtualCanNode(Node):
                             )
                         continue
 
+                    if mod_type == "mdd":
+                        node_id = parse_mdd_node_id(base_id_str)
+                        self.virtual_mdds[node_id] = VirtualMddState(mod_name, node_id)
+                        if mod_name == self.kinematics.drive_module_name:
+                            self.drive_mdd_base_id = node_id
+                        continue
+
                     base_id = int(base_id_str, 16) if base_id_str.lower().startswith("0x") else int(base_id_str)
 
-                    if mod_type == "mdd":
-                        self.virtual_mdds[base_id] = VirtualMddState(mod_name, base_id)
-                        if mod_name == self.kinematics.drive_module_name:
-                            self.drive_mdd_base_id = base_id
-                    elif mod_type == "servo":
+                    if mod_type == "servo":
                         self.virtual_servos[base_id] = VirtualServoState(mod_name, base_id)
                     elif mod_type == "solenoid":
                         self.virtual_solenoids[base_id] = VirtualSolenoidState(mod_name, base_id)
@@ -282,8 +285,8 @@ class VirtualCanNode(Node):
 
         # デフォルト MDD のフォールバック
         if not self.virtual_mdds and not self.virtual_robomas:
-            self.virtual_mdds[0x200] = VirtualMddState("MDD1", 0x200)
-            self.drive_mdd_base_id = 0x200
+            self.virtual_mdds[1] = VirtualMddState("MDD1", 1)
+            self.drive_mdd_base_id = 1
         if not self.virtual_servos:
             self.virtual_servos[0x100] = VirtualServoState("SERVO1", 0x100)
         if not self.virtual_solenoids:
@@ -334,9 +337,9 @@ class VirtualCanNode(Node):
                             target_id = b_id
                             break
                 else:
-                    target_id = int(str(m_ident), 16) if str(m_ident).startswith("0x") else int(m_ident)
+                    target_id = parse_mdd_node_id(m_ident)
             elif "base_id" in data:
-                target_id = int(str(data["base_id"]), 16) if str(data["base_id"]).startswith("0x") else int(data["base_id"])
+                target_id = parse_mdd_node_id(data["base_id"])
 
             if target_id is not None and target_id in self.virtual_mdds:
                 idx = int(data.get("index", 0))
@@ -394,43 +397,71 @@ class VirtualCanNode(Node):
             if matched_rm:
                 return
 
-        # 3. MDD モジュール
-        base_id = can_id & 0xFF00
-        if 0x200 <= can_id <= 0x2FF and base_id not in self.virtual_mdds:
-            self.virtual_mdds[base_id] = VirtualMddState(f"MDD_{hex(base_id)}", base_id)
+        # 3. MDD モジュール (v2: 29bit 拡張ID + float)
+        if frame.is_extended and ((can_id >> 24) & 0x1F) == MDD_CAN_PREFIX:
+            node_id = (can_id >> 16) & 0xFF
+            msg_type = (can_id >> 8) & 0xFF
+            sub_id = can_id & 0xFF
 
-        for b_id, mdd in list(self.virtual_mdds.items()):
-            # PID パラメータ設定 (base_id + 0..3)
-            if b_id <= can_id <= b_id + 3 and frame.dlc >= 8:
-                motor_idx = can_id - b_id
-                _, _, _, dia_dir = struct.unpack("<hhhh", bytes(frame.data[:8]))
-                mdd.diameters[motor_idx] = float(dia_dir)
-                return
+            if node_id == MDD_NODE_ID_BROADCAST:
+                targets_mdd = list(self.virtual_mdds.values())
+            else:
+                if 1 <= node_id <= 254 and node_id not in self.virtual_mdds:
+                    self.virtual_mdds[node_id] = VirtualMddState(f"MDD_{node_id}", node_id)
+                m = self.virtual_mdds.get(node_id)
+                targets_mdd = [m] if m is not None else []
 
-            # モード設定 (base_id + 0x10) -> 制御実行状態(1)へ遷移
-            if can_id == b_id + 0x10 and frame.dlc >= 4:
-                mdd.modes = [int(x) for x in frame.data[:4]]
-                mdd.system_status = 1
-                return
-
-            # 目標値指令 (base_id + 0x20)
-            if can_id == b_id + 0x20 and frame.dlc >= 8:
-                raw_targets = struct.unpack("<hhhh", bytes(frame.data[:8]))
-                mdd.targets = [float(t) / 10.0 for t in raw_targets]
-                return
+            for mdd in targets_mdd:
+                if msg_type == MDD_MSG_PARAM_PI and sub_id < 4 and frame.dlc >= 8:
+                    mdd.param_pi_rx[sub_id] = True
+                elif msg_type == MDD_MSG_PARAM_D and sub_id < 4 and frame.dlc >= 8:
+                    _, _, max_pwm, _, _ = struct.unpack("<fbBBB", bytes(frame.data[:8]))
+                    mdd.max_pwm[sub_id] = max(0, min(99, int(max_pwm)))
+                    mdd.param_d_rx[sub_id] = True
+                elif msg_type == MDD_MSG_MODE and sub_id == 0 and frame.dlc >= 5:
+                    mdd.modes = [max(0, min(2, int(x))) for x in frame.data[:4]]
+                    enable = int(frame.data[4])
+                    if enable == 1 and mdd.all_params_received():
+                        mdd.system_status = 1
+                    elif enable == 0:
+                        mdd.system_status = 0
+                        mdd.targets = [0.0, 0.0, 0.0, 0.0]
+                elif msg_type == MDD_MSG_COMMAND and sub_id == 0 and frame.dlc >= 6:
+                    cmd, ch_mask, preset, _, _ = struct.unpack("<BBfBB", bytes(frame.data[:8]))
+                    if cmd in (MDD_CMD_ENC_RESET, MDD_CMD_ALL_RESET):
+                        for i in range(4):
+                            if ch_mask & (1 << i):
+                                mdd.angles[i] = float(preset)
+                    elif cmd == MDD_CMD_ESTOP:
+                        mdd.system_status = 0
+                        mdd.targets = [0.0, 0.0, 0.0, 0.0]
+                elif msg_type == MDD_MSG_TARGET and sub_id in (0, 1) and frame.dlc >= 8:
+                    t0, t1 = struct.unpack("<ff", bytes(frame.data[:8]))
+                    ch0 = sub_id * 2
+                    mdd.targets[ch0] = float(t0)
+                    mdd.targets[ch0 + 1] = float(t1)
+            return
 
     def sim_step(self):
         dt = 0.01
         now_msg = self.get_clock().now().to_msg()
 
-        for b_id, mdd in list(self.virtual_mdds.items()):
+        for node_id, mdd in list(self.virtual_mdds.items()):
             mdd.step(dt)
 
-            # A. ステータスフレーム (base_id + 0x30)
+            # A. ステータスフレーム (v2: MSG=0x20, SUB=0)
+            packed_modes = (
+                (int(mdd.modes[0]) & 0x03)
+                | ((int(mdd.modes[1]) & 0x03) << 2)
+                | ((int(mdd.modes[2]) & 0x03) << 4)
+                | ((int(mdd.modes[3]) & 0x03) << 6)
+            )
             status_frame = Frame()
             status_frame.header.stamp = now_msg
-            status_frame.id = b_id + 0x30
+            status_frame.id = mdd_can_id(node_id, MDD_MSG_STATUS, 0)
             status_frame.dlc = 8
+            status_frame.is_extended = True
+            status_frame.is_rtr = False
             status_frame.data = [
                 1 if mdd.limit_switches[0] else 0,
                 1 if mdd.limit_switches[1] else 0,
@@ -438,28 +469,32 @@ class VirtualCanNode(Node):
                 1 if mdd.limit_switches[3] else 0,
                 int(mdd.error_code),
                 int(mdd.system_status),
-                0,
+                packed_modes,
                 0,
             ]
             self.can_rx_pub.publish(status_frame)
 
-            # B. エンコーダ現在角度フレーム (base_id + 0x40)
-            angles_int = [max(-32768, min(32767, int(a * 10.0))) for a in mdd.angles]
-            angle_frame = Frame()
-            angle_frame.header.stamp = now_msg
-            angle_frame.id = b_id + 0x40
-            angle_frame.dlc = 8
-            angle_frame.data = list(struct.pack("<hhhh", *angles_int))
-            self.can_rx_pub.publish(angle_frame)
+            # B. エンコーダ現在角度フレーム (v2: MSG=0x21, SUB=0,1)
+            for sub_id, (a0, a1) in enumerate([(mdd.angles[0], mdd.angles[1]), (mdd.angles[2], mdd.angles[3])]):
+                angle_frame = Frame()
+                angle_frame.header.stamp = now_msg
+                angle_frame.id = mdd_can_id(node_id, MDD_MSG_DEG, sub_id)
+                angle_frame.dlc = 8
+                angle_frame.is_extended = True
+                angle_frame.is_rtr = False
+                angle_frame.data = list(struct.pack("<ff", float(a0), float(a1)))
+                self.can_rx_pub.publish(angle_frame)
 
-            # C. エンコーダ現在速度フレーム (base_id + 0x50)
-            speeds_int = [max(-32768, min(32767, int(s * 100.0))) for s in mdd.speeds]
-            speed_frame = Frame()
-            speed_frame.header.stamp = now_msg
-            speed_frame.id = b_id + 0x50
-            speed_frame.dlc = 8
-            speed_frame.data = list(struct.pack("<hhhh", *speeds_int))
-            self.can_rx_pub.publish(speed_frame)
+            # C. エンコーダ現在速度フレーム (v2: MSG=0x22, SUB=0,1)
+            for sub_id, (s0, s1) in enumerate([(mdd.speeds[0], mdd.speeds[1]), (mdd.speeds[2], mdd.speeds[3])]):
+                speed_frame = Frame()
+                speed_frame.header.stamp = now_msg
+                speed_frame.id = mdd_can_id(node_id, MDD_MSG_RPS, sub_id)
+                speed_frame.dlc = 8
+                speed_frame.is_extended = True
+                speed_frame.is_rtr = False
+                speed_frame.data = list(struct.pack("<ff", float(s0), float(s1)))
+                self.can_rx_pub.publish(speed_frame)
 
         # 仮想 RoboMaster モーター更新 & フィードバックフレーム (0x201..0x20B)
         for rm in list(self.virtual_robomas):

@@ -263,6 +263,15 @@ class ModuleManager(Node):
             for plugin in self.module_plugins.values():
                 if isinstance(plugin, MddModulePlugin):
                     plugin.set_targets_direct([0.0, 0.0, 0.0, 0.0])
+                    estop_frame = Frame()
+                    estop_frame.header.stamp = self.get_clock().now().to_msg()
+                    estop_frame.header.frame_id = f"{plugin.can_channel}:config" if plugin.can_channel else ":config"
+                    estop_frame.id = mdd_can_id(plugin.node_id, MDD_MSG_COMMAND, 0)
+                    estop_frame.dlc = 8
+                    estop_frame.is_extended = True
+                    estop_frame.is_rtr = False
+                    estop_frame.data = list(struct.pack('<BBfBB', MDD_CMD_ESTOP, 0x0F, 0.0, 0, 0))
+                    self.can_tx_pub.publish(estop_frame)
                 elif isinstance(plugin, RobomasModulePlugin):
                     plugin.stop_immediately()
                     if plugin.tx_can_id is not None:
@@ -334,6 +343,15 @@ class ModuleManager(Node):
                 plugin = self.module_plugins.get(target_mdd_name)
                 if isinstance(plugin, MddModulePlugin):
                     plugin.set_targets_direct([0.0, 0.0, 0.0, 0.0])
+                    estop_frame = Frame()
+                    estop_frame.header.stamp = self.get_clock().now().to_msg()
+                    estop_frame.header.frame_id = f"{plugin.can_channel}:config" if plugin.can_channel else ":config"
+                    estop_frame.id = mdd_can_id(plugin.node_id, MDD_MSG_COMMAND, 0)
+                    estop_frame.dlc = 8
+                    estop_frame.is_extended = True
+                    estop_frame.is_rtr = False
+                    estop_frame.data = list(struct.pack('<BBfBB', MDD_CMD_ESTOP, 0x0F, 0.0, 0, 0))
+                    self.can_tx_pub.publish(estop_frame)
                 self.cmd_vel_active = False
 
         active_running = self.is_running and (not self.emergency_stopped)
@@ -550,6 +568,7 @@ class ModuleManager(Node):
             time.sleep(0.040)
 
             # 3. 起動直後のタイムアウト防止用ゼロ指令と応答待機
+            zero_frames = []
             for sub_id in (0, 1):
                 zero_frame = Frame()
                 zero_frame.header.stamp = self.get_clock().now().to_msg()
@@ -560,6 +579,7 @@ class ModuleManager(Node):
                 zero_frame.is_rtr = False
                 zero_frame.data = [0] * 8
                 self.can_tx_pub.publish(zero_frame)
+                zero_frames.append(zero_frame)
 
             wait_start = time.monotonic()
             confirmed = False
@@ -571,7 +591,10 @@ class ModuleManager(Node):
                     if self.mdd_param_confirmed.get(name, False):
                         confirmed = True
                         break
-                self.can_tx_pub.publish(zero_frame)
+                now_msg = self.get_clock().now().to_msg()
+                for zf in zero_frames:
+                    zf.header.stamp = now_msg
+                    self.can_tx_pub.publish(zf)
 
             if confirmed:
                 with self._state_lock:
@@ -595,21 +618,28 @@ class ModuleManager(Node):
 
     # --- 4. 複数MDD構成時のKeepaliveおよび個別MDDパラメータ送信ヘルパー ---
     def send_keepalive_to_mdds(self, mdd_modules):
-        """他のMDDのパラメータ送信中に、既に制御開始したMDDがCAN受信タイムアウト(500ms)しないよう0x22xを送る"""
+        """他のMDDのパラメータ送信中に、既に制御開始したMDDがCAN受信タイムアウトしないよう目標値フレーム(v2拡張ID)を送る"""
+        now_msg = self.get_clock().now().to_msg()
         for mod in mdd_modules:
             name = mod['name']
-            base_id = int(str(mod['base_id']), 16)
+            node_id = parse_mdd_node_id(mod.get('base_id', '1'))
             mod_ch = BaseModulePlugin.normalize_can_channel(mod.get('can_channel', ''))
             if self.mdd_param_confirmed.get(name, False) or self.mdd_param_sent_at.get(name, 0.0) > 0.0:
-                frame = Frame()
-                frame.header.stamp = self.get_clock().now().to_msg()
-                frame.header.frame_id = mod_ch
-                frame.id = base_id + 0x20
-                frame.dlc = 8
-                frame.is_extended = False
-                frame.is_rtr = False
-                frame.data = [0] * 8
-                self.can_tx_pub.publish(frame)
+                targets = self.mdd_targets.get(name, [0.0, 0.0, 0.0, 0.0])
+                pairs = (
+                    (0, float(targets[0]), float(targets[1])),
+                    (1, float(targets[2]), float(targets[3])),
+                )
+                for sub_id, t0, t1 in pairs:
+                    frame = Frame()
+                    frame.header.stamp = now_msg
+                    frame.header.frame_id = mod_ch
+                    frame.id = mdd_can_id(node_id, MDD_MSG_TARGET, sub_id)
+                    frame.dlc = 8
+                    frame.is_extended = True
+                    frame.is_rtr = False
+                    frame.data = list(struct.pack('<ff', t0, t1))
+                    self.can_tx_pub.publish(frame)
 
     def send_single_mdd_params(self, module, all_mdd_modules):
         name = module['name']
@@ -678,16 +708,18 @@ class ModuleManager(Node):
         self.get_logger().info(f"モード設定送信: {module['name']} (NodeID:{node_id}) モード={modes}")
         time.sleep(0.040)
 
-        # 起動直後のマイコンのCAN受信タイムアウト防止用として初期目標値(0)を即座に送信
-        zero_frame = Frame()
-        zero_frame.header.stamp = self.get_clock().now().to_msg()
-        zero_frame.header.frame_id = mod_ch
-        zero_frame.id = base_id + 0x20
-        zero_frame.dlc = 8
-        zero_frame.is_extended = False
-        zero_frame.is_rtr = False
-        zero_frame.data = [0] * 8
-        self.can_tx_pub.publish(zero_frame)
+        # 起動直後のマイコンのCAN受信タイムアウト防止用として初期目標値(0)を即座に送信 (v2: MSG=0x10 SUB=0,1)
+        now_msg = self.get_clock().now().to_msg()
+        for sub_id in (0, 1):
+            zero_frame = Frame()
+            zero_frame.header.stamp = now_msg
+            zero_frame.header.frame_id = mod_ch
+            zero_frame.id = mdd_can_id(node_id, MDD_MSG_TARGET, sub_id)
+            zero_frame.dlc = 8
+            zero_frame.is_extended = True
+            zero_frame.is_rtr = False
+            zero_frame.data = [0] * 8
+            self.can_tx_pub.publish(zero_frame)
         self.send_keepalive_to_mdds(all_mdd_modules)
 
     # --- 5. パラメータ送信 ＆ 制御実行モード遷移トリガーサービス ---
