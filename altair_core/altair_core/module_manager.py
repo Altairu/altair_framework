@@ -260,7 +260,9 @@ class ModuleManager(Node):
         if self.emergency_stopped:
             self.is_running = False
             sent_rm_zero = set()
-            for plugin in self.module_plugins.values():
+            with self._state_lock:
+                plugins = list(self.module_plugins.values())
+            for plugin in plugins:
                 if isinstance(plugin, MddModulePlugin):
                     plugin.set_targets_direct([0.0, 0.0, 0.0, 0.0])
                     estop_frame = Frame()
@@ -349,7 +351,9 @@ class ModuleManager(Node):
         now_monotonic = time.monotonic()
         rm_groups = {}
 
-        for plugin in self.module_plugins.values():
+        with self._state_lock:
+            plugins = list(self.module_plugins.values())
+        for plugin in plugins:
             if isinstance(plugin, VescModulePlugin):
                 if plugin.vesc_id is None:
                     continue
@@ -399,7 +403,9 @@ class ModuleManager(Node):
     # --- 3. CAN ➔ ROS2 フィードバック変換処理 ---
     def handle_can_rx_callback(self, frame: Frame):
         try:
-            for plugin in self.module_plugins.values():
+            with self._state_lock:
+                plugins = list(self.module_plugins.values())
+            for plugin in plugins:
                 if plugin.handle_can_rx(frame):
                     break
         except Exception as e:

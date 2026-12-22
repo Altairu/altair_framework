@@ -120,8 +120,8 @@ private:
         return;
       }
       RCLCPP_ERROR(this->get_logger(), "CANフレームの送信に失敗しました: %s", strerror(errno));
-      // 致命的な通信エラーのみ切断状態に移行
-      handle_disconnect("CANフレーム送信失敗による通信切断");
+      // 致命的な通信エラーのみ切断状態に移行 (既に socket_mutex_ ロック中)
+      handle_disconnect_nolock("CANフレーム送信失敗による通信切断");
     }
   }
 
@@ -131,15 +131,16 @@ private:
     struct can_frame frame;
 
     while (rx_thread_running_ && rclcpp::ok()) {
+      int fd = -1;
       {
         std::lock_guard<std::mutex> lock(socket_mutex_);
-        if (!is_connected_ || can_socket_ < 0) {
-          // 未接続時はスリープして待機
-          socket_mutex_.unlock();
-          std::this_thread::sleep_for(100ms);
-          socket_mutex_.lock();
-          continue;
+        if (is_connected_ && can_socket_ >= 0) {
+          fd = can_socket_;
         }
+      }
+      if (fd < 0) {
+        std::this_thread::sleep_for(100ms);
+        continue;
       }
 
       // ソケットのポーリング設定（ブロッキングを避けるためタイムアウトを設定）
@@ -149,9 +150,9 @@ private:
       
       fd_set rdfs;
       FD_ZERO(&rdfs);
-      FD_SET(can_socket_, &rdfs);
+      FD_SET(fd, &rdfs);
 
-      int ret = select(can_socket_ + 1, &rdfs, NULL, NULL, &tv);
+      int ret = select(fd + 1, &rdfs, NULL, NULL, &tv);
       if (ret < 0) {
         if (errno == EINTR) continue;
         RCLCPP_ERROR(this->get_logger(), "SocketCANの選択中にエラーが発生しました: %s", strerror(errno));
@@ -164,7 +165,7 @@ private:
       }
 
       // CANデータ読み取り
-      int nbytes = read(can_socket_, &frame, sizeof(struct can_frame));
+      int nbytes = read(fd, &frame, sizeof(struct can_frame));
       if (nbytes < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
         RCLCPP_ERROR(this->get_logger(), "CANフレームの読み取りに失敗しました: %s", strerror(errno));
@@ -196,6 +197,17 @@ private:
     }
   }
 
+  static bool is_safe_serial_port(const std::string& port)
+  {
+    if (port.rfind("/dev/ttyACM", 0) == 0 && port.size() > 11) {
+      return std::all_of(port.begin() + 11, port.end(), [](unsigned char c) { return std::isdigit(c); });
+    }
+    if (port.rfind("/dev/ttyUSB", 0) == 0 && port.size() > 11) {
+      return std::all_of(port.begin() + 11, port.end(), [](unsigned char c) { return std::isdigit(c); });
+    }
+    return false;
+  }
+
   // --- 3. 接続処理コア ---
   bool trigger_connect(const std::string& req_port, bool auto_connect)
   {
@@ -208,9 +220,17 @@ private:
 
       port = detect_can_port();
       if (port.empty()) {
+        std::lock_guard<std::mutex> lock(socket_mutex_);
         last_error_ = "自動検出に失敗しました";
         return false;
       }
+    }
+
+    if (!is_safe_serial_port(port)) {
+      std::lock_guard<std::mutex> lock(socket_mutex_);
+      last_error_ = "不正なシリアルポート名です: " + port;
+      RCLCPP_ERROR(this->get_logger(), "%s", last_error_.c_str());
+      return false;
     }
 
     std::lock_guard<std::mutex> lock(socket_mutex_);
@@ -294,13 +314,18 @@ private:
     return true;
   }
 
-  void handle_disconnect(const std::string& error_msg)
+  void handle_disconnect_nolock(const std::string& error_msg)
   {
-    std::lock_guard<std::mutex> lock(socket_mutex_);
     close_can_socket_nolock();
     is_connected_ = false;
     last_error_ = error_msg;
     RCLCPP_WARN(this->get_logger(), "CAN接続が切断されました: %s", error_msg.c_str());
+  }
+
+  void handle_disconnect(const std::string& error_msg)
+  {
+    std::lock_guard<std::mutex> lock(socket_mutex_);
+    handle_disconnect_nolock(error_msg);
   }
 
   void close_can_socket()
@@ -354,10 +379,12 @@ private:
   {
     RCLCPP_INFO(this->get_logger(), "CAN接続サービス要求を受信しました。");
     
-    if (is_connected_) {
-      // 既に接続されている場合で、ポート指定が同じまたはauto_connectの場合は無視する
-      if (request->auto_connect || request->port == active_port_) {
-        RCLCPP_INFO(this->get_logger(), "既に接続されています。再接続をスキップします。");
+    {
+      std::lock_guard<std::mutex> lock(socket_mutex_);
+      if (is_connected_) {
+        // 既に接続されている場合で、ポート指定が同じまたはauto_connectの場合は無視する
+        if (request->auto_connect || request->port == active_port_) {
+          RCLCPP_INFO(this->get_logger(), "既に接続されています。再接続をスキップします。");
         response->success = true;
         response->message = "既に接続されています。";
         return;
@@ -473,10 +500,13 @@ private:
   void publish_status()
   {
     auto status_msg = altair_interfaces::msg::CanStatus();
-    status_msg.is_connected = is_connected_;
-    status_msg.active_port = is_connected_ ? active_port_ : "None";
-    status_msg.bitrate = is_connected_ ? 1000000 : 0;
-    status_msg.error_message = last_error_;
+    {
+      std::lock_guard<std::mutex> lock(socket_mutex_);
+      status_msg.is_connected = is_connected_;
+      status_msg.active_port = is_connected_ ? active_port_ : "None";
+      status_msg.bitrate = is_connected_ ? 1000000 : 0;
+      status_msg.error_message = last_error_;
+    }
 
     can_status_pub_->publish(status_msg);
   }

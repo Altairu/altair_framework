@@ -32,7 +32,10 @@ class BaseModulePlugin:
         self.config = module_config
         self.name: str = module_config["name"]
         base_id_raw = module_config.get("base_id", "0x000")
-        self.base_id: int = int(base_id_raw, 16) if isinstance(base_id_raw, str) else int(base_id_raw)
+        try:
+            self.base_id: int = int(str(base_id_raw).strip(), 0) if isinstance(base_id_raw, str) else int(base_id_raw)
+        except (ValueError, TypeError):
+            self.base_id: int = 0
         self.can_channel: str = self.normalize_can_channel(module_config.get("can_channel", ""))
         self._subscriptions = []
         self._publishers = []

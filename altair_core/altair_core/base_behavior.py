@@ -6,7 +6,7 @@ import threading
 import time
 import rclpy
 from rclpy.node import Node
-from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.callback_groups import ReentrantCallbackGroup, MutuallyExclusiveCallbackGroup
 
 # メッセージ定義
 from std_msgs.msg import String
@@ -567,9 +567,10 @@ class AltairBehavior(Node):
         動作プログラムの周期実行ループを開始します。
         rate_hz: 周期の周波数で、デフォルトは100 Hzです。
         """
+        self.timer_cb_group = MutuallyExclusiveCallbackGroup()
         self.timer = self.create_timer(
             1.0 / rate_hz, self.loop,
-            callback_group=self.callback_group
+            callback_group=self.timer_cb_group
         )
 
         self._ros_executor = rclpy.executors.MultiThreadedExecutor(

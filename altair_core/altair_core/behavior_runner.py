@@ -121,8 +121,15 @@ class BehaviorRunner(Node):
     def get_script_path(self, name):
         """
         動作スクリプトファイルの絶対パスを決定する (user_behaviors/ 単一管理)
+        パストラバーサルを防ぐためディレクトリ配下であることを検証する
         """
-        return str(get_user_behaviors_dir() / name)
+        base_dir = get_user_behaviors_dir().resolve()
+        if not name or Path(name).name != name or ".." in name:
+            raise ValueError(f"不正なスクリプト名です: {name}")
+        target = (base_dir / name).resolve()
+        if target.parent != base_dir:
+            raise ValueError(f"許可されていないスクリプトパスです: {name}")
+        return str(target)
 
     # --- 動作スクリプトの停止 ---
     def handle_stop_behavior_service(self, request, response):
@@ -177,6 +184,13 @@ class BehaviorRunner(Node):
             self.active_behavior_name = ""
             return True
 
+        except ProcessLookupError:
+            self.get_logger().info("プロセスは既に終了していました。")
+            self.current_process = None
+            self.process_thread = None
+            self.status = "IDLE"
+            self.active_behavior_name = ""
+            return True
         except Exception as e:
             self.get_logger().error(f"プロセスのキル中に例外が発生しました: {str(e)}")
             self.status = "ERROR"

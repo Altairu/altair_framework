@@ -238,6 +238,7 @@ class MddModulePlugin(BaseModulePlugin):
         while len(self.targets) < 4:
             self.targets.append(0.0)
         self.last_cmd_time = time.monotonic()
+        self.node.cmd_vel_active = False
         self.node.mdd_targets[self.name] = self.targets
 
     def set_targets_direct(self, targets: List[float]):

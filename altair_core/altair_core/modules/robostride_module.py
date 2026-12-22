@@ -311,7 +311,7 @@ class RobStrideModulePlugin(BaseModulePlugin):
         if self.motor_id is None:
             return
         frame = Frame()
-        frame.header.stamp = self.manager_node.get_clock().now().to_msg()
+        frame.header.stamp = self.node.get_clock().now().to_msg()
         frame.header.frame_id = self.can_channel
         frame.id = can_id
         frame.is_extended = True
@@ -320,7 +320,7 @@ class RobStrideModulePlugin(BaseModulePlugin):
         frame.dlc = len(data)
         padded = list(data[:8]) + [0] * max(0, 8 - len(data))
         frame.data = padded
-        self.manager_node.can_tx_pub.publish(frame)
+        self.node.can_tx_pub.publish(frame)
 
     def _ensure_initialized(self, desired_mode: str):
         if self.motor_id is None:
@@ -353,6 +353,8 @@ class RobStrideModulePlugin(BaseModulePlugin):
 
     def _on_cmd(self, msg: RobStrideCommand):
         if self.motor_id is None:
+            return
+        if getattr(self.node, "emergency_stopped", False):
             return
         if msg.reset_zero:
             cid, data = encode_zero_frame(self.motor_id, self.host_id)

@@ -298,6 +298,7 @@ private:
         std::remove_if(tx_queue_.begin(), tx_queue_.end(),
           [&](const PendingTxItem& existing) {
             return existing.is_config_frame &&
+                   existing.is_extended == item.is_extended &&
                    existing.can_id == item.can_id &&
                    existing.send_can1 == item.send_can1 &&
                    existing.send_can2 == item.send_can2;
@@ -573,13 +574,18 @@ private:
 
       if (should_send_wire) {
         ssize_t bytes_sent = -1;
+        bool did_send = false;
         {
           std::lock_guard<std::mutex> lock(socket_mutex_);
           if (is_connected_ && sock_ == current_sock) {
             bytes_sent = send(current_sock, tx_payload, item_payload_len, MSG_NOSIGNAL);
+            did_send = true;
           }
         }
 
+        if (!did_send) {
+          continue;
+        }
         if (bytes_sent < 0) {
           if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
             continue;
@@ -689,13 +695,17 @@ private:
   {
     while (auto_connect_running_ && rclcpp::ok()) {
       bool need_connect = false;
+      std::string ip;
+      int port = 0;
       {
         std::lock_guard<std::mutex> lock(socket_mutex_);
         need_connect = (!manual_disconnected_) && (!is_connected_ || sock_ < 0);
+        ip = target_ip_;
+        port = target_port_;
       }
 
       if (need_connect) {
-        trigger_connect(target_ip_, target_port_);
+        trigger_connect(ip, port);
       }
 
       std::this_thread::sleep_for(1500ms);
@@ -748,7 +758,14 @@ private:
     }
 
     RCLCPP_INFO(this->get_logger(), "手動再接続リクエストを受信しました。");
-    bool ok = trigger_connect(target_ip_, target_port_);
+    std::string ip;
+    int port = 0;
+    {
+      std::lock_guard<std::mutex> lock(socket_mutex_);
+      ip = target_ip_;
+      port = target_port_;
+    }
+    bool ok = trigger_connect(ip, port);
     publish_status();
     response->success = ok;
     response->message = ok ? "接続成功" : last_error_;

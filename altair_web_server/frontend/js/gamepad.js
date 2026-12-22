@@ -275,7 +275,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     // Dashboard用ボタンの描画更新（A/B/X/Y/L1/R1/L2/R2 + 十字キー4方向）
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 16; i++) {
       const btnDash = document.getElementById(`btn-dash-${i}`);
       if (btnDash && i < buttons.length) {
         const isPressed = buttons[i];

@@ -170,7 +170,7 @@ class ChassisKinematics:
             r_t = 0.15
 
         def get_v(slot_name: str, inv: float) -> float:
-            if not slot_name or slot_name == "none":
+            if not slot_name or slot_name == "none" or slot_name not in ("m1", "m2", "m3", "m4"):
                 return 0.0
             idx = int(slot_name[1]) - 1
             rps = motor_speeds_rps[idx] if 0 <= idx < len(motor_speeds_rps) else 0.0
@@ -215,8 +215,8 @@ class ChassisKinematics:
             omega = (v1 + v2 + v3) / (3.0 * r_t)
 
         elif self.chassis_type == "2_DIFF":
-            v_l = (v_lf + v_lr) / 2.0 if (slot_lf != slot_lr) else v_lf
-            v_r = (v_rf + v_rr) / 2.0 if (slot_rf != slot_rr) else v_rf
+            v_l = (v_lf + v_lr) / 2.0 if (slot_lr not in ("", "none") and slot_lf != slot_lr) else v_lf
+            v_r = (v_rf + v_rr) / 2.0 if (slot_rr not in ("", "none") and slot_rf != slot_rr) else v_rf
             vy_altair = (v_r + v_l) / 2.0
             vx_altair = 0.0
             omega = (v_r - v_l) / (2.0 * r_t)

@@ -574,7 +574,9 @@ class AltairCliNode(Node):
     def trigger_estop(self) -> tuple:
         msg = Bool()
         msg.data = True
-        self.estop_pub.publish(msg)
+        for _ in range(3):
+            self.estop_pub.publish(msg)
+            time.sleep(0.05)
         text = "非常停止信号 (/altair/emergency_stop) を送信しました。"
         self.add_log(f"[E-STOP] {text}")
         return True, text

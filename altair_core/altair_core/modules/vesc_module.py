@@ -183,6 +183,11 @@ class VescModulePlugin(BaseModulePlugin):
         self.create_module_subscription(VescCommand, cmd_topic, self._on_cmd)
         self.feedback_pub = self.create_module_publisher(VescFeedback, fb_topic)
 
+    @classmethod
+    def create_behavior_client(cls, behavior_node, name: str, module_config: dict = None):
+        _ = module_config
+        return VescClient(behavior_node, name)
+
     def reset_pid(self):
         self.vel_integral = 0.0
         self.vel_prev_error = 0.0
@@ -337,7 +342,8 @@ class VescModulePlugin(BaseModulePlugin):
         frame.is_rtr = False
         frame.is_error = False
         frame.dlc = 4
-        payload = struct.pack(">i", int(raw_val))
+        clamped_val = max(-2147483648, min(2147483647, int(raw_val)))
+        payload = struct.pack(">i", clamped_val)
         frame.data = [payload[0], payload[1], payload[2], payload[3], 0, 0, 0, 0]
         return frame
 

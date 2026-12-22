@@ -2999,7 +2999,7 @@ document.addEventListener("DOMContentLoaded", () => {
   window.loadProfile = async (name) => {
     appendTerminalLog(el.behaviorTerminal, `プロファイル '${name}' をロード中...`);
     try {
-      const res = await fetch(`/api/profiles/load?name=${name}`, { method: "POST" });
+      const res = await fetch(`/api/profiles/load?name=${encodeURIComponent(name)}`, { method: "POST" });
       const data = await res.json();
       appendTerminalLog(el.behaviorTerminal, `[SYSTEM] ${data.message}`, "system-msg");
 
@@ -3017,7 +3017,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     appendTerminalLog(el.behaviorTerminal, `プロファイル '${name}' を削除中...`);
     try {
-      const res = await fetch(`/api/profiles/delete?name=${name}`, { method: "POST" });
+      const res = await fetch(`/api/profiles/delete?name=${encodeURIComponent(name)}`, { method: "POST" });
       const data = await res.json();
       if (res.ok) {
         appendTerminalLog(el.behaviorTerminal, `[SYSTEM] ${data.message}`, "system-msg");
@@ -3037,7 +3037,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     appendTerminalLog(el.behaviorTerminal, `現在の構成をプロファイル '${name}' として保存中...`);
     try {
-      const res = await fetch(`/api/profiles/save?name=${name}`, { method: "POST" });
+      const res = await fetch(`/api/profiles/save?name=${encodeURIComponent(name)}`, { method: "POST" });
       const data = await res.json();
       appendTerminalLog(el.behaviorTerminal, `[SYSTEM] ${data.message}`, "system-msg");
 
@@ -4703,7 +4703,8 @@ ${indentedCode}
         except Exception as e:
             self.get_logger().error(f"マクロ実行中にエラーが発生しました: {str(e)}")
         finally:
-            sys.exit(0)
+            rclpy.try_shutdown()
+            return
 
 def main(args=None):
     rclpy.init(args=args)
