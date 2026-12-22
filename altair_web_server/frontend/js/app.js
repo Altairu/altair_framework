@@ -339,6 +339,29 @@ document.addEventListener("DOMContentLoaded", () => {
     return val >= 0x8000 ? val - 0x10000 : val;
   }
 
+  function readFloat32LE(bytes, offset) {
+    if (bytes.length < offset + 4) return 0;
+    const buf = new ArrayBuffer(4);
+    const view = new DataView(buf);
+    for (let i = 0; i < 4; i++) {
+      view.setUint8(i, bytes[offset + i] & 0xFF);
+    }
+    return view.getFloat32(0, true);
+  }
+
+  function parseMddNodeId(raw) {
+    if (raw === null || raw === undefined) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    let val = s.toLowerCase().startsWith("0x") ? parseInt(s, 16) : parseInt(s, 10);
+    if (isNaN(val)) return null;
+    if (((val >>> 24) & 0x1F) === 0x1E) {
+      val = (val >>> 16) & 0xFF;
+    }
+    if (val >= 1 && val <= 254) return val;
+    return null;
+  }
+
   function escapeHtmlSimple(str) {
     return String(str ?? "")
       .replace(/&/g, "&amp;")
@@ -469,64 +492,95 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function resolveCanFrameInfo(idNum, bytes) {
     const modules = state.config?.modules || [];
+
+    // MDD v2 拡張ID (0x1E << 24 | node_id << 16 | msg_type << 8 | sub_id) のデコード
+    if (((idNum >>> 24) & 0x1F) === 0x1E) {
+      const nodeId = (idNum >>> 16) & 0xFF;
+      const msgType = (idNum >>> 8) & 0xFF;
+      const subId = idNum & 0xFF;
+      const matchedMdd = nodeId === 0xFF
+        ? { name: "MDD(ALL)" }
+        : modules.find(m => m.type === "mdd" && parseMddNodeId(m.base_id) === nodeId);
+      const mName = matchedMdd ? matchedMdd.name : `MDD#${nodeId}`;
+
+      if (msgType === 0x01 && subId < 4) {
+        const decoded = bytes.length >= 8
+          ? `P:${readFloat32LE(bytes, 0).toFixed(3)} I:${readFloat32LE(bytes, 4).toFixed(3)}`
+          : "";
+        return { moduleName: mName, label: `${mName} / PID P/I設定(M${subId + 1})`, decoded };
+      }
+      if (msgType === 0x02 && subId < 4) {
+        let decoded = "";
+        if (bytes.length >= 6) {
+          const d = readFloat32LE(bytes, 0).toFixed(3);
+          const dir = bytes[4] > 127 ? "Rev(-)" : "Fwd(+)";
+          const maxPwm = bytes[5];
+          decoded = `D:${d} ${dir} MaxPWM:${maxPwm}%`;
+        }
+        return { moduleName: mName, label: `${mName} / PID D/出力設定(M${subId + 1})`, decoded };
+      }
+      if (msgType === 0x03 && subId === 0) {
+        const modeNames = ["PWM", "Speed", "Angle"];
+        const modes = bytes.slice(0, 4).map((b, idx) => `M${idx + 1}:${modeNames[b] || b}`).join(" ");
+        const en = bytes.length >= 5 ? (bytes[4] === 1 ? " En:1" : " En:0") : "";
+        return { moduleName: mName, label: `${mName} / モード・起動`, decoded: `${modes}${en}` };
+      }
+      if (msgType === 0x04 && subId === 0) {
+        const cmdNames = { 1: "EncRst", 2: "PidRst", 3: "AllRst", 4: "EStop" };
+        let decoded = "";
+        if (bytes.length >= 6) {
+          const cmd = cmdNames[bytes[0]] || `0x${bytes[0].toString(16).toUpperCase()}`;
+          const mask = `0x${bytes[1].toString(16).padStart(2, "0").toUpperCase()}`;
+          const preset = readFloat32LE(bytes, 2).toFixed(1);
+          decoded = `${cmd} mask:${mask} preset:${preset}°`;
+        }
+        return { moduleName: mName, label: `${mName} / 制御コマンド`, decoded };
+      }
+      if (msgType === 0x10 && subId <= 1) {
+        const ch0 = subId * 2 + 1;
+        const decoded = bytes.length >= 8
+          ? `M${ch0}:${readFloat32LE(bytes, 0).toFixed(2)} M${ch0 + 1}:${readFloat32LE(bytes, 4).toFixed(2)}`
+          : "";
+        return { moduleName: mName, label: `${mName} / 目標値指令(M${ch0}-M${ch0 + 1})`, decoded };
+      }
+      if (msgType === 0x20 && subId === 0) {
+        let decoded = "";
+        if (bytes.length >= 6) {
+          const st = bytes[5] === 1 ? "制御中(1)" : "待機中(0)";
+          const err = `0x${bytes[4].toString(16).padStart(2, "0").toUpperCase()}`;
+          const sw = `${bytes[0] ? 1 : 0}${bytes[1] ? 1 : 0}${bytes[2] ? 1 : 0}${bytes[3] ? 1 : 0}`;
+          let modeStr = "";
+          if (bytes.length >= 7) {
+            const p = bytes[6];
+            modeStr = ` Mode:${p & 3}/${(p >> 2) & 3}/${(p >> 4) & 3}/${(p >> 6) & 3}`;
+          }
+          decoded = `状態:${st} Err:${err} SW:${sw}${modeStr}`;
+        }
+        return { moduleName: mName, label: `${mName} / ステータス返信`, decoded };
+      }
+      if (msgType === 0x21 && subId <= 1) {
+        const ch0 = subId * 2 + 1;
+        const decoded = bytes.length >= 8
+          ? `M${ch0}:${readFloat32LE(bytes, 0).toFixed(1)}° M${ch0 + 1}:${readFloat32LE(bytes, 4).toFixed(1)}°`
+          : "";
+        return { moduleName: mName, label: `${mName} / 現在角度FB(M${ch0}-M${ch0 + 1})`, decoded };
+      }
+      if (msgType === 0x22 && subId <= 1) {
+        const ch0 = subId * 2 + 1;
+        const decoded = bytes.length >= 8
+          ? `M${ch0}:${readFloat32LE(bytes, 0).toFixed(2)} M${ch0 + 1}:${readFloat32LE(bytes, 4).toFixed(2)} rps`
+          : "";
+        return { moduleName: mName, label: `${mName} / 現在速度FB(M${ch0}-M${ch0 + 1})`, decoded };
+      }
+      return { moduleName: mName, label: `${mName} / v2(0x${msgType.toString(16).toUpperCase()}:${subId})`, decoded: "" };
+    }
+
     for (const m of modules) {
+      if (m.type === "mdd") continue;
       const baseId = parseInt(m.base_id, 16);
       if (isNaN(baseId)) continue;
 
-      if (m.type === "mdd") {
-        if (idNum >= baseId && idNum <= baseId + 3) {
-          const ch = idNum - baseId + 1;
-          let decoded = "";
-          if (bytes.length >= 8) {
-            const p = (readInt16LE(bytes, 0) / 1000).toFixed(2);
-            const i = (readInt16LE(bytes, 2) / 1000).toFixed(2);
-            const d = (readInt16LE(bytes, 4) / 1000).toFixed(2);
-            const diaRaw = readInt16LE(bytes, 6);
-            const dirStr = diaRaw < 0 ? "Rev(-)" : "Fwd(+)";
-            decoded = `P:${p} I:${i} D:${d} 径:${Math.abs(diaRaw)}mm ${dirStr}`;
-          }
-          return { moduleName: m.name, label: `${m.name} / PID設定(M${ch})`, decoded };
-        }
-        if (idNum === baseId + 0x10) {
-          const modeNames = ["Speed", "Angle", "Pos"];
-          const modes = bytes.slice(0, 4).map((b, idx) => `M${idx + 1}:${modeNames[b] || b}`).join(" ");
-          return { moduleName: m.name, label: `${m.name} / モード・起動`, decoded: modes };
-        }
-        if (idNum === baseId + 0x20) {
-          let decoded = "";
-          if (bytes.length >= 8) {
-            const vals = [0, 1, 2, 3].map(idx => `M${idx + 1}:${(readInt16LE(bytes, idx * 2) / 10).toFixed(1)}`);
-            decoded = vals.join(" ");
-          }
-          return { moduleName: m.name, label: `${m.name} / 目標値指令`, decoded };
-        }
-        if (idNum === baseId + 0x30) {
-          let decoded = "";
-          if (bytes.length >= 6) {
-            const st = bytes[5] === 1 ? "制御中(1)" : "待機中(0)";
-            const err = `0x${bytes[4].toString(16).padStart(2, "0").toUpperCase()}`;
-            const sw = `${bytes[0] ? 1 : 0}${bytes[1] ? 1 : 0}${bytes[2] ? 1 : 0}${bytes[3] ? 1 : 0}`;
-            decoded = `状態:${st} Err:${err} SW:${sw}`;
-          }
-          return { moduleName: m.name, label: `${m.name} / ステータス返信`, decoded };
-        }
-        if (idNum === baseId + 0x40) {
-          let decoded = "";
-          if (bytes.length >= 8) {
-            const angs = [0, 1, 2, 3].map(idx => `M${idx + 1}:${(readInt16LE(bytes, idx * 2) / 10).toFixed(1)}°`);
-            decoded = angs.join(" ");
-          }
-          return { moduleName: m.name, label: `${m.name} / 現在角度FB`, decoded };
-        }
-        if (idNum === baseId + 0x50) {
-          let decoded = "";
-          if (bytes.length >= 8) {
-            const spds = [0, 1, 2, 3].map(idx => `M${idx + 1}:${(readInt16LE(bytes, idx * 2) / 100).toFixed(2)}`);
-            decoded = `${spds.join(" ")} rps`;
-          }
-          return { moduleName: m.name, label: `${m.name} / 現在速度FB`, decoded };
-        }
-      } else if (m.type === "servo" && idNum === baseId) {
+      if (m.type === "servo" && idNum === baseId) {
         const angs = bytes.slice(0, 6).map((b, idx) => `S${idx + 1}:${b}°`).join(" ");
         return { moduleName: m.name, label: `${m.name} / サーボ指令`, decoded: angs };
       } else if (m.type === "solenoid" && idNum === baseId) {
@@ -1171,21 +1225,21 @@ document.addEventListener("DOMContentLoaded", () => {
       const motorParam = mod.parameters?.[`m${i}`] ?? { mode: 0, p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1 };
       const mode = motorParam.mode ?? 0;
 
-      let min = -10;
-      let max = 10;
-      let step = 0.1;
-      let unit = "rps";
+      let min = -99;
+      let max = 99;
+      let step = 1;
+      let unit = "%";
 
       if (mode === 1) {
-        min = -360;
-        max = 360;
+        min = -20;
+        max = 20;
+        step = 0.1;
+        unit = "rps";
+      } else if (mode === 2) {
+        min = -3600;
+        max = 3600;
         step = 1;
         unit = "deg";
-      } else if (mode === 2) {
-        min = -1000;
-        max = 1000;
-        step = 1;
-        unit = "mm";
       }
 
       slidersHtml += `
@@ -1564,7 +1618,7 @@ document.addEventListener("DOMContentLoaded", () => {
               if (slider) slider.value = 0;
               if (valEl) {
                 const mode = mod.parameters?.[`m${i}`]?.mode ?? 0;
-                const unit = mode === 0 ? "rps" : mode === 1 ? "deg" : "mm";
+                const unit = mode === 0 ? "%" : mode === 1 ? "rps" : "deg";
                 valEl.textContent = `0.0 ${unit}`;
               }
             }
@@ -1622,7 +1676,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
           // モード表示の読み込み
           const mode = mod.parameters?.[`m${motorIdx}`]?.mode ?? 0;
-          const unit = mode === 0 ? "rps" : mode === 1 ? "deg" : "mm";
+          const unit = mode === 0 ? "%" : mode === 1 ? "rps" : "deg";
           valEl.textContent = `${parseFloat(e.target.value).toFixed(1)} ${unit}`;
 
           // WebSocket経由で指令送信 (送信トグルがONのときのみ)
@@ -1779,9 +1833,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
           // モード表示の読み込み
           const mode = mod.parameters?.[`m${motorIdx}`]?.mode ?? 0;
-          const unit = mode === 0 ? "rps" : mode === 1 ? "deg" : "mm";
+          const unit = mode === 0 ? "%" : mode === 1 ? "rps" : "deg";
           if (valEl) {
-            valEl.textContent = `${curVal.toFixed(mode === 0 ? 1 : 0)} ${unit}`;
+            valEl.textContent = `${curVal.toFixed(mode === 1 ? 1 : 0)} ${unit}`;
           }
 
           // WebSocket経由で指令送信 (送信トグルがONのときのみ)
@@ -3134,17 +3188,20 @@ document.addEventListener("DOMContentLoaded", () => {
     if (el.modalVescGroup) {
       el.modalVescGroup.style.display = isVesc ? "block" : "none";
     }
+    const isMdd = type === "mdd";
     if (el.modalIdLabel) {
-      el.modalIdLabel.textContent = isRobomas
-        ? "Motor ID (1〜8, GM6020は1〜7)"
-        : isRobostride
-          ? "Motor ID (1〜127)"
-          : isVesc
-            ? "VESC ID (0x64, 0x65, ...)"
-            : "Base CAN ID (Hex形式)";
+      el.modalIdLabel.textContent = isMdd
+        ? "MDD Node ID (1〜254)"
+        : isRobomas
+          ? "Motor ID (1〜8, GM6020は1〜7)"
+          : isRobostride
+            ? "Motor ID (1〜127)"
+            : isVesc
+              ? "VESC ID (0x64, 0x65, ...)"
+              : "Base CAN ID (Hex形式)";
     }
     if (el.modalModuleId) {
-      el.modalModuleId.placeholder = (isRobomas || isRobostride) ? "例: 1" : isVesc ? "例: 0x64" : "例: 0x200";
+      el.modalModuleId.placeholder = (isMdd || isRobomas || isRobostride) ? "例: 1" : isVesc ? "例: 0x64" : "例: 0x200";
     }
   }
 
@@ -3253,10 +3310,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (type === "mdd" && !mod.parameters) {
           mod.parameters = {
-            m1: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 },
-            m2: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 },
-            m3: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 },
-            m4: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 }
+            m1: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 },
+            m2: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 },
+            m3: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 },
+            m4: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 }
           };
         }
         if (type === "robomas") {
@@ -3342,10 +3399,10 @@ document.addEventListener("DOMContentLoaded", () => {
       // MDD特有の初期パラメータ構造を追加
       if (type === "mdd") {
         newMod.parameters = {
-          m1: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 },
-          m2: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 },
-          m3: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 },
-          m4: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0 }
+          m1: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 },
+          m2: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 },
+          m3: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 },
+          m4: { p: 10.0, i: 0.0, d: 0.0, diameter: 100.0, direction: 1, mode: 0, max_pwm: 99 }
         };
       }
 

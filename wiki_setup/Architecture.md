@@ -117,7 +117,7 @@ sequenceDiagram
     WebServer->>Mgr: TriggerControl サービス要求 (/altair/start_control)
     Note over Mgr: 各プラグインの build_init_frames() からPID・車輪径・モード設定を生成
     Mgr->>Bridge: /altair/can/tx (パラメータ設定フレーム)
-    Bridge->>MDD: CAN フレーム送出 (0x200..0x203, 0x210)
+    Bridge->>MDD: CAN フレーム送出 (v2 拡張ID: MSG=0x01/0x02/0x03)
     Note over MDD: パラメータ設定完了 ➔ 制御許可状態(1)へ遷移
     Mgr-->>WebServer: 制御開始完了レスポンス
     WebServer-->>User: 状態バッジ更新 (Running)

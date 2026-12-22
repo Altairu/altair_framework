@@ -189,7 +189,7 @@ WebGUI を起動せず、ターミナルだけでパラメータ送信や Blockl
 ./run_cli.sh --attach -- --start-control
 ./run_cli.sh --attach -- --run-blockly
 ./run_cli.sh --attach -- --modules
-./run_cli.sh --attach -- --add-module mdd MDD2 0x210 --can-channel can2
+./run_cli.sh --attach -- --add-module mdd MDD2 2 --can-channel can2
 ./run_cli.sh --attach -- --set-param MDD1 m1.p=12.0 m1.mode=1
 ./run_cli.sh --attach -- --del-module MDD2
 ```
@@ -360,7 +360,7 @@ class MyBehavior(AltairBehavior):
 ## WebUI の機能
 
 * Dashboard: `mdd` / `servo` / `solenoid` / `robomas` のモジュールカードが動的に生成され、スライダーやトグルボタンで低遅延の直接操作が可能です。リミットスイッチの状態やエンコーダ実測データ、RoboMaster モーターの累積角度 / 回転数 / 電流 / 温度もリアルタイムで描画します。また CAN 制御通信周期を 100Hz / 500Hz / 1000Hz (初期値 1000Hz) から切り替えられ、リセット時の自動パラメータ再送 (Auto Send Params) も切り替え可能です。
-* モジュール追加時の初期値と CAN チャンネル: モジュール追加モーダルでは `MDD1` (`0x200`) / `Servo1` (`0x100`) / `SV1` (`0x300`) / `RM1` (モーター ID `1`) が初期値として設定されます。Ethernet-CAN 利用時は各モジュールごとに `can_channel` (`can1` / `can2` / `both` / 全体設定に従う) を設定できます。
+* モジュール追加時の初期値と CAN チャンネル: モジュール追加モーダルでは `MDD1` (`Node ID: 1`) / `Servo1` (`0x100`) / `SV1` (`0x300`) / `RM1` (モーター ID `1`) が初期値として設定されます。Ethernet-CAN 利用時は各モジュールごとに `can_channel` (`can1` / `can2` / `both` / 全体設定に従う) を設定できます。
 * RoboMaster 制御と `--sim` 対応: 制御モードは `current` / `voltage` / `speed_pid` / `position_pid` に対応し、PID 初期値は P のみ (`vel_kp=20.0`, `pos_kp=3.0`, I と D は `0.0`) です。`--sim` 起動時も `/altair/config_sync` を通じて `VirtualRobomasState` が構成を同期し、CAN TX フレームの送信およびフィードバックのシミュレーションが動作します。
 * Profiles: `profiles/*.json` のモジュール構成をワンクリックで切り替えます。JSONファイルとしてローカルにエクスポート / インポートが可能です。
 * Controller: スマートフォンやPCに接続されたゲームコントローラー（PS5等）を自動検出し、`/altair/joy` (`sensor_msgs/msg/Joy`) および `/altair/gamepad/state` へリアルタイム配信します。

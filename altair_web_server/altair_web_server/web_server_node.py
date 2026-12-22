@@ -312,62 +312,6 @@ class WebServerROSNode(Node):
             )
         return callback
 
-    def make_robostride_feedback_callback(self, name):
-        def callback(msg):
-            if not manager.active_connections:
-                return
-            telemetry_data = {
-                "type": "robostride_feedback",
-                "name": name,
-                "data": {
-                    "position_rad": float(msg.position_rad),
-                    "position_deg": float(msg.position_deg),
-                    "velocity_rad_s": float(msg.velocity_rad_s),
-                    "torque_nm": float(msg.torque_nm),
-                    "temperature": float(msg.temperature),
-                    "fault": int(msg.fault),
-                    "mode_state": int(msg.mode_state),
-                    "online": bool(msg.online),
-                }
-            }
-            asyncio.run_coroutine_threadsafe(
-                manager.broadcast(telemetry_data),
-                self.loop
-            )
-        return callback
-
-    def make_vesc_feedback_callback(self, name):
-        def callback(msg):
-            if not manager.active_connections:
-                return
-            telemetry_data = {
-                "type": "vesc_feedback",
-                "name": name,
-                "data": {
-                    "erpm": int(msg.erpm),
-                    "motor_rpm": float(msg.motor_rpm),
-                    "output_rpm": float(msg.output_rpm),
-                    "raw_angle_deg": float(msg.raw_angle_deg),
-                    "motor_angle_deg": float(msg.motor_angle_deg),
-                    "angle_deg": float(msg.angle_deg),
-                    "current_a": float(msg.current_a),
-                    "current_in_a": float(msg.current_in_a),
-                    "duty_percent": float(msg.duty_percent),
-                    "temp_fet": float(msg.temp_fet),
-                    "temp_motor": float(msg.temp_motor),
-                    "tacho": int(msg.tacho),
-                    "vin": float(msg.vin),
-                    "output_cmd": float(msg.output_cmd),
-                    "target": float(msg.target),
-                    "control_mode": str(msg.control_mode),
-                }
-            }
-            asyncio.run_coroutine_threadsafe(
-                manager.broadcast(telemetry_data),
-                self.loop
-            )
-        return callback
-
     def _format_raw_can_frame(self, direction: str, msg: Frame) -> str:
         raw_ch = (msg.header.frame_id or "").split(":", 1)[0]
         ch = raw_ch if raw_ch else self.active_can_channel

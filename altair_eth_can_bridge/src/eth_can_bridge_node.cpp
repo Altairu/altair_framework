@@ -354,7 +354,7 @@ private:
     auto last_wire_send_time = std::chrono::steady_clock::now() - 100ms;
     auto last_config_tx_time = std::chrono::steady_clock::now() - 100ms;
     bool has_last_sent_config_id = false;
-    uint16_t last_sent_config_id = 0;
+    uint32_t last_sent_config_id = 0;
 
     while (io_thread_running_ && rclcpp::ok()) {
       int current_sock = -1;

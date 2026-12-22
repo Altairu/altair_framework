@@ -587,7 +587,7 @@ class VirtualCanNode(Node):
             "mdds": [
                 {
                     "name": m.name,
-                    "base_id": hex(m.base_id),
+                    "base_id": str(m.node_id),
                     "limits": m.limit_switches,
                     "speeds": [round(s, 2) for s in m.speeds],
                     "angles": [round(a, 1) for a in m.angles],

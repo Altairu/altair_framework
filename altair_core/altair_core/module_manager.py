@@ -343,15 +343,6 @@ class ModuleManager(Node):
                 plugin = self.module_plugins.get(target_mdd_name)
                 if isinstance(plugin, MddModulePlugin):
                     plugin.set_targets_direct([0.0, 0.0, 0.0, 0.0])
-                    estop_frame = Frame()
-                    estop_frame.header.stamp = self.get_clock().now().to_msg()
-                    estop_frame.header.frame_id = f"{plugin.can_channel}:config" if plugin.can_channel else ":config"
-                    estop_frame.id = mdd_can_id(plugin.node_id, MDD_MSG_COMMAND, 0)
-                    estop_frame.dlc = 8
-                    estop_frame.is_extended = True
-                    estop_frame.is_rtr = False
-                    estop_frame.data = list(struct.pack('<BBfBB', MDD_CMD_ESTOP, 0x0F, 0.0, 0, 0))
-                    self.can_tx_pub.publish(estop_frame)
                 self.cmd_vel_active = False
 
         active_running = self.is_running and (not self.emergency_stopped)

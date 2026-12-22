@@ -476,16 +476,19 @@ class AltairCliNode(Node):
                 if len(parts) != 2 or parts[0] not in ("m1", "m2", "m3", "m4"):
                     return False, f"MDDパラメータ指定が不正です (例: m1.p=12): {key}"
                 ch_key, field = parts
-                if field not in ("p", "i", "d", "diameter", "direction", "mode"):
+                if field not in ("p", "i", "d", "diameter", "direction", "mode", "max_pwm"):
                     return False, f"未対応のMDDパラメータです: {field}"
                 mod.setdefault("parameters", {}).setdefault(
                     ch_key,
-                    {"p": 10.0, "i": 0.0, "d": 0.0, "diameter": 100.0, "direction": 1, "mode": 0},
+                    {"p": 10.0, "i": 0.0, "d": 0.0, "diameter": 100.0, "direction": 1, "mode": 0, "max_pwm": 99},
                 )
                 try:
-                    mod["parameters"][ch_key][field] = (
-                        int(round(float(val))) if field in ("direction", "mode") else float(val)
-                    )
+                    if field == "max_pwm":
+                        mod["parameters"][ch_key][field] = max(0, min(99, int(round(float(val)))))
+                    else:
+                        mod["parameters"][ch_key][field] = (
+                            int(round(float(val))) if field in ("direction", "mode") else float(val)
+                        )
                 except ValueError:
                     return False, f"数値に変換できません: {expr}"
             elif mtype in ("robomas", "robostride", "vesc"):
@@ -906,7 +909,7 @@ def _tui_main(stdscr, node: AltairCliNode):
         elif ch in (ord("\n"), ord("\r"), curses.KEY_ENTER, ord("i"), ord("I")) and view_mode == "modules":
             if modules and 0 <= selected_mod_idx < len(modules):
                 target_name = modules[selected_mod_idx].get("name", "")
-                expr = _prompt_line(stdscr, f"{target_name} 編集 (例: m1.p=12 base_id=0x200)")
+                expr = _prompt_line(stdscr, f"{target_name} 編集 (例: m1.p=12 base_id=1)")
                 if expr:
                     ok, msg = node.set_module_params(target_name, expr.split())
                     if not ok:
