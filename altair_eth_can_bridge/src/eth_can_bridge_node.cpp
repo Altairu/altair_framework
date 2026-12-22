@@ -313,6 +313,7 @@ private:
       // 周期制御フレーム (0x220, 0x100, 0x300等) は同一CAN ID・同一チャンネルの未送信フレームがあれば最新値で上書きして遅延蓄積を防ぐ
       for (auto & existing : tx_queue_) {
         if (!existing.is_config_frame &&
+            existing.is_extended == item.is_extended &&
             existing.can_id == item.can_id &&
             existing.send_can1 == item.send_can1 &&
             existing.send_can2 == item.send_can2) {

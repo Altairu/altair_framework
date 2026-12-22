@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -34,6 +35,7 @@ class BehaviorRunner(Node):
         )
 
         # メンバー変数
+        self._proc_lock = threading.RLock()
         self.current_process = None
         self.process_thread = None
         self.status = "IDLE"  # IDLE, RUNNING, STOPPING, ERROR
@@ -52,10 +54,11 @@ class BehaviorRunner(Node):
         現在のステータスをパブリッシュする
         """
         msg = String()
-        if self.status == "RUNNING":
-            msg.data = f"RUNNING ({self.active_behavior_name})"
-        else:
-            msg.data = self.status
+        with self._proc_lock:
+            if self.status == "RUNNING":
+                msg.data = f"RUNNING ({self.active_behavior_name})"
+            else:
+                msg.data = self.status
         self.status_pub.publish(msg)
 
     # --- 動作スクリプトの起動 ---
@@ -63,17 +66,29 @@ class BehaviorRunner(Node):
         behavior_name = request.behavior_name
         self.get_logger().info(f"動作スクリプト起動要求を受信: {behavior_name}")
 
-        if self.current_process is not None:
+        with self._proc_lock:
+            has_running = self.current_process is not None
+        if has_running:
             self.get_logger().warning("すでに別の動作スクリプトが実行中です。終了させてから起動します。")
             self.stop_current_behavior()
 
         # スクリプトのフルパスを決定
-        script_path = self.get_script_path(behavior_name)
+        try:
+            script_path = self.get_script_path(behavior_name)
+        except ValueError as e:
+            self.get_logger().error(f"不正な動作スクリプト名です: {str(e)}")
+            response.success = False
+            response.message = str(e)
+            with self._proc_lock:
+                self.status = "ERROR"
+            return response
+
         if not os.path.exists(script_path):
             self.get_logger().error(f"指定された動作プログラムが見つかりませんでした: {script_path}")
             response.success = False
             response.message = f"ファイルが見つかりません: {behavior_name}"
-            self.status = "ERROR"
+            with self._proc_lock:
+                self.status = "ERROR"
             return response
 
         try:
@@ -84,7 +99,7 @@ class BehaviorRunner(Node):
             env["PYTHONPATH"] = f"{altair_core_pkg_dir}:{existing_py_path}" if existing_py_path else altair_core_pkg_dir
 
             # 動作プログラムを別プロセスとして起動 (グループリーダー化して子孫プロセスもキル可能にする)
-            self.current_process = subprocess.Popen(
+            proc = subprocess.Popen(
                 [sys.executable, script_path],
                 cwd=str(ws_root),
                 env=env,
@@ -94,27 +109,30 @@ class BehaviorRunner(Node):
                 preexec_fn=os.setsid  # Linux上で新しいプロセスグループを作成
             )
 
-            self.status = "RUNNING"
-            self.active_behavior_name = behavior_name
+            with self._proc_lock:
+                self.current_process = proc
+                self.status = "RUNNING"
+                self.active_behavior_name = behavior_name
 
-            # ログ読み取り用の非同期スレッドを起動
-            self.process_thread = threading.Thread(
-                target=self.log_reader_loop, 
-                args=(self.current_process, behavior_name)
-            )
-            self.process_thread.daemon = True
-            self.process_thread.start()
+                # ログ読み取り用の非同期スレッドを起動
+                self.process_thread = threading.Thread(
+                    target=self.log_reader_loop,
+                    args=(proc, behavior_name)
+                )
+                self.process_thread.daemon = True
+                self.process_thread.start()
 
             response.success = True
             response.message = f"動作スクリプト {behavior_name} を正常に起動しました。"
-            self.get_logger().info(f"動作スクリプト {behavior_name} を起動しました (PID: {self.current_process.pid})")
+            self.get_logger().info(f"動作スクリプト {behavior_name} を起動しました (PID: {proc.pid})")
         
         except Exception as e:
             self.get_logger().error(f"プロセスの起動に失敗しました: {str(e)}")
             response.success = False
             response.message = f"起動失敗: {str(e)}"
-            self.status = "ERROR"
-            self.current_process = None
+            with self._proc_lock:
+                self.status = "ERROR"
+                self.current_process = None
 
         return response
 
@@ -137,10 +155,11 @@ class BehaviorRunner(Node):
         _ = request
         self.get_logger().info("動作スクリプト停止要求を受信しました。")
         
-        if self.current_process is None:
-            response.success = True
-            response.message = "動作スクリプトは実行されていません。"
-            return response
+        with self._proc_lock:
+            if self.current_process is None:
+                response.success = True
+                response.message = "動作スクリプトは実行されていません。"
+                return response
 
         success = self.stop_current_behavior()
         response.success = success
@@ -155,45 +174,52 @@ class BehaviorRunner(Node):
         """
         現在実行中のプロセスを安全にキルする
         """
-        if self.current_process is None:
-            return True
+        with self._proc_lock:
+            proc = self.current_process
+            if proc is None:
+                return True
+            self.status = "STOPPING"
 
-        self.status = "STOPPING"
-        self.get_logger().info(f"プロセスグループ {self.current_process.pid} に停止信号 (SIGINT) を送信します...")
+        self.get_logger().info(f"プロセスグループ {proc.pid} に停止信号 (SIGINT) を送信します...")
 
         try:
             # プロセスグループ全体に SIGINT (Ctrl+C) を送信
-            os.killpg(os.getpgid(self.current_process.pid), signal.SIGINT)
+            os.killpg(os.getpgid(proc.pid), signal.SIGINT)
             
             # 最大 3秒 安全な終了を待つ
             for _ in range(30):
-                if self.current_process.poll() is not None:
+                if proc.poll() is not None:
                     break
                 time.sleep(0.1)
 
             # まだ終了していなければ強制終了 (SIGKILL)
-            if self.current_process.poll() is None:
+            if proc.poll() is None:
                 self.get_logger().warning("プロセスが安全に終了しなかったため、強制終了 (SIGKILL) します。")
-                os.killpg(os.getpgid(self.current_process.pid), signal.SIGKILL)
-                self.current_process.wait()
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                proc.wait()
 
             self.get_logger().info("プロセスは正常に終了しました。")
-            self.current_process = None
-            self.process_thread = None
-            self.status = "IDLE"
-            self.active_behavior_name = ""
+            with self._proc_lock:
+                if self.current_process is proc:
+                    self.current_process = None
+                    self.process_thread = None
+                    self.status = "IDLE"
+                    self.active_behavior_name = ""
             return True
 
         except ProcessLookupError:
             self.get_logger().info("プロセスは既に終了していました。")
-            self.current_process = None
-            self.process_thread = None
-            self.status = "IDLE"
-            self.active_behavior_name = ""
+            with self._proc_lock:
+                if self.current_process is proc:
+                    self.current_process = None
+                    self.process_thread = None
+                    self.status = "IDLE"
+                    self.active_behavior_name = ""
             return True
         except Exception as e:
             self.get_logger().error(f"プロセスのキル中に例外が発生しました: {str(e)}")
-            self.status = "ERROR"
+            with self._proc_lock:
+                self.status = "ERROR"
             return False
 
     # --- ログの読み取りスレッドループ ---
@@ -225,11 +251,12 @@ class BehaviorRunner(Node):
         self.log_pub.publish(end_log)
 
         # 外部からキルされたのでなく、自立終了した場合の後処理
-        if self.current_process == process:
-            self.current_process = None
-            self.process_thread = None
-            self.status = "IDLE"
-            self.active_behavior_name = ""
+        with self._proc_lock:
+            if self.current_process is process:
+                self.current_process = None
+                self.process_thread = None
+                self.status = "IDLE"
+                self.active_behavior_name = ""
 
 def main(args=None):
     rclpy.init(args=args)

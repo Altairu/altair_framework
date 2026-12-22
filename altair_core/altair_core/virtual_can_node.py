@@ -2,6 +2,7 @@ import json
 import math
 import os
 import struct
+import threading
 from typing import Dict, List, Optional
 
 import rclpy
@@ -205,6 +206,7 @@ class VirtualCanNode(Node):
         self.create_service(ConnectEthCan, "/altair/eth_can/connect", self.handle_connect_eth)
 
         # 仮想デバイス管理
+        self._state_lock = threading.RLock()
         self.virtual_mdds: Dict[int, VirtualMddState] = {}
         self.virtual_servos: Dict[int, VirtualServoState] = {}
         self.virtual_solenoids: Dict[int, VirtualSolenoidState] = {}
@@ -236,66 +238,78 @@ class VirtualCanNode(Node):
             " /odom, /tf, /altair/sim/state をパブリッシュ中。"
         )
 
-    def _load_configuration(self):
-        self.virtual_mdds.clear()
-        self.virtual_servos.clear()
-        self.virtual_solenoids.clear()
-        self.virtual_robomas.clear()
+    def _load_configuration(self, cfg_override: Optional[dict] = None):
+        cfg = cfg_override
+        if cfg is None:
+            config_path = get_config_path()
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path, "r", encoding="utf-8") as f:
+                        cfg = json.load(f)
+                except Exception as e:
+                    self.get_logger().error(f"シミュレータ設定の読み込みに失敗しました: {e}")
 
-        config_path = get_config_path()
-        if os.path.exists(config_path):
-            try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
+        with self._state_lock:
+            self.virtual_mdds.clear()
+            self.virtual_servos.clear()
+            self.virtual_solenoids.clear()
+            self.virtual_robomas.clear()
 
-                self.kinematics = ChassisKinematics(cfg)
+            if cfg is not None:
+                try:
+                    self.kinematics = ChassisKinematics(cfg)
 
-                for mod in cfg.get("modules", []):
-                    mod_type = mod.get("type")
-                    mod_name = mod.get("name", "Module")
-                    base_id_str = str(mod.get("base_id", "0x200")).strip()
-                    mod_ch = str(mod.get("can_channel", "")).strip().lower()
+                    for mod in cfg.get("modules", []):
+                        mod_type = mod.get("type")
+                        mod_name = mod.get("name", "Module")
+                        base_id_str = str(mod.get("base_id", "0x200")).strip()
+                        mod_ch = str(mod.get("can_channel", "")).strip().lower()
 
-                    if mod_type == "robomas":
-                        rm_cfg = mod.get("robomas") or {}
-                        model = str(rm_cfg.get("motor_model", "m3508")).lower()
-                        mid = parse_robomas_motor_id(base_id_str, model)
-                        if mid is not None:
-                            self.virtual_robomas.append(
-                                VirtualRobomasState(mod_name, model, mid, mod_ch)
-                            )
-                        continue
+                        if mod_type == "robomas":
+                            rm_cfg = mod.get("robomas") or {}
+                            model = str(rm_cfg.get("motor_model", "m3508")).lower()
+                            mid = parse_robomas_motor_id(base_id_str, model)
+                            if mid is not None:
+                                self.virtual_robomas.append(
+                                    VirtualRobomasState(mod_name, model, mid, mod_ch)
+                                )
+                            continue
 
-                    if mod_type == "mdd":
-                        node_id = parse_mdd_node_id(base_id_str)
-                        self.virtual_mdds[node_id] = VirtualMddState(mod_name, node_id)
-                        if mod_name == self.kinematics.drive_module_name:
-                            self.drive_mdd_base_id = node_id
-                        continue
+                        if mod_type == "mdd":
+                            node_id = parse_mdd_node_id(base_id_str)
+                            self.virtual_mdds[node_id] = VirtualMddState(mod_name, node_id)
+                            if mod_name == self.kinematics.drive_module_name:
+                                self.drive_mdd_base_id = node_id
+                            continue
 
-                    base_id = int(base_id_str, 16) if base_id_str.lower().startswith("0x") else int(base_id_str)
+                        base_id = int(base_id_str, 16) if base_id_str.lower().startswith("0x") else int(base_id_str)
 
-                    if mod_type == "servo":
-                        self.virtual_servos[base_id] = VirtualServoState(mod_name, base_id)
-                    elif mod_type == "solenoid":
-                        self.virtual_solenoids[base_id] = VirtualSolenoidState(mod_name, base_id)
+                        if mod_type == "servo":
+                            self.virtual_servos[base_id] = VirtualServoState(mod_name, base_id)
+                        elif mod_type == "solenoid":
+                            self.virtual_solenoids[base_id] = VirtualSolenoidState(mod_name, base_id)
 
-            except Exception as e:
-                self.get_logger().error(f"シミュレータ設定の読み込みに失敗しました: {e}")
+                except Exception as e:
+                    self.get_logger().error(f"シミュレータ設定の解析に失敗しました: {e}")
 
-        # デフォルト MDD のフォールバック
-        if not self.virtual_mdds and not self.virtual_robomas:
-            self.virtual_mdds[1] = VirtualMddState("MDD1", 1)
-            self.drive_mdd_base_id = 1
-        if not self.virtual_servos:
-            self.virtual_servos[0x100] = VirtualServoState("SERVO1", 0x100)
-        if not self.virtual_solenoids:
-            self.virtual_solenoids[0x300] = VirtualSolenoidState("VALVE1", 0x300)
+            # デフォルト MDD のフォールバック
+            if not self.virtual_mdds and not self.virtual_robomas:
+                self.virtual_mdds[1] = VirtualMddState("MDD1", 1)
+                self.drive_mdd_base_id = 1
+            if not self.virtual_servos:
+                self.virtual_servos[0x100] = VirtualServoState("SERVO1", 0x100)
+            if not self.virtual_solenoids:
+                self.virtual_solenoids[0x300] = VirtualSolenoidState("VALVE1", 0x300)
 
     def on_config_sync(self, msg: String):
-        """WebUI でのモジュール構成変更をシミュレータ側へ即時反映する"""
-        _ = msg
-        self._load_configuration()
+        """WebUI でのモジュール構成変更を受信JSONからシミュレータ側へ即時反映する"""
+        cfg = None
+        if msg.data:
+            try:
+                cfg = json.loads(msg.data)
+            except Exception as e:
+                self.get_logger().warning(f"[VirtualCAN] 同期JSONのパースに失敗したためディスクから再読み込みします: {e}")
+        self._load_configuration(cfg_override=cfg)
         self.get_logger().info("[VirtualCAN] モジュール設定を再読み込みしました。")
 
     def handle_get_ports(self, request, response):
@@ -329,26 +343,27 @@ class VirtualCanNode(Node):
             data = json.loads(msg.data)
             # data: {"mdd": "MDD1" or base_id, "index": 0..3, "state": bool}
             target_id = None
-            if "mdd" in data:
-                m_ident = data["mdd"]
-                if isinstance(m_ident, str) and not m_ident.startswith("0x"):
-                    for b_id, m in self.virtual_mdds.items():
-                        if m.name == m_ident:
-                            target_id = b_id
-                            break
-                else:
-                    target_id = parse_mdd_node_id(m_ident)
-            elif "base_id" in data:
-                target_id = parse_mdd_node_id(data["base_id"])
+            with self._state_lock:
+                if "mdd" in data:
+                    m_ident = data["mdd"]
+                    if isinstance(m_ident, str) and not m_ident.startswith("0x"):
+                        for b_id, m in self.virtual_mdds.items():
+                            if m.name == m_ident:
+                                target_id = b_id
+                                break
+                    else:
+                        target_id = parse_mdd_node_id(m_ident)
+                elif "base_id" in data:
+                    target_id = parse_mdd_node_id(data["base_id"])
 
-            if target_id is not None and target_id in self.virtual_mdds:
-                idx = int(data.get("index", 0))
-                state = bool(data.get("state", False))
-                if 0 <= idx < 4:
-                    self.virtual_mdds[target_id].limit_switches[idx] = state
-                    self.get_logger().info(
-                        f"[VirtualCAN] MDD({self.virtual_mdds[target_id].name}) SW{idx+1} を {state} に変更しました"
-                    )
+                if target_id is not None and target_id in self.virtual_mdds:
+                    idx = int(data.get("index", 0))
+                    state = bool(data.get("state", False))
+                    if 0 <= idx < 4:
+                        self.virtual_mdds[target_id].limit_switches[idx] = state
+                        self.get_logger().info(
+                            f"[VirtualCAN] MDD({self.virtual_mdds[target_id].name}) SW{idx+1} を {state} に変更しました"
+                        )
         except Exception as e:
             self.get_logger().error(f"リミットSW注入パース失敗: {e}")
 
@@ -364,89 +379,91 @@ class VirtualCanNode(Node):
 
     def on_can_tx(self, frame: Frame):
         can_id = frame.id
+        with self._state_lock:
+            # 1. サーボモジュール (BaseID 一致)
+            for b_id, srv in self.virtual_servos.items():
+                if can_id == b_id and frame.dlc >= 6:
+                    srv.angles = [int(a) for a in frame.data[:6]]
+                    return
 
-        # 1. サーボモジュール (BaseID 一致)
-        for b_id, srv in self.virtual_servos.items():
-            if can_id == b_id and frame.dlc >= 6:
-                srv.angles = [int(a) for a in frame.data[:6]]
+            # 2. 電磁弁モジュール (BaseID 一致)
+            for b_id, sol in self.virtual_solenoids.items():
+                if can_id == b_id and frame.dlc >= 2:
+                    b0 = frame.data[0]
+                    b1 = frame.data[1]
+                    for i in range(8):
+                        sol.valves[i] = bool((b0 >> i) & 1)
+                    for i in range(4):
+                        sol.valves[8 + i] = bool((b1 >> i) & 1)
+                    return
+
+            # 2.5 RoboMaster モーター (0x200 / 0x1FF / 0x2FF)
+            if can_id in (0x200, 0x1FF, 0x2FF) and frame.dlc >= 8 and self.virtual_robomas:
+                tx_ch = (frame.header.frame_id or "").strip().lower()
+                slots = struct.unpack(">hhhh", bytes(frame.data[:8]))
+                matched_rm = False
+                for rm in self.virtual_robomas:
+                    if rm.tx_can_id != can_id:
+                        continue
+                    if tx_ch in ("can1", "can2") and rm.can_channel in ("can1", "can2") and tx_ch != rm.can_channel:
+                        continue
+                    rm.cmd_val = int(slots[rm.slot_idx])
+                    matched_rm = True
+                if matched_rm:
+                    return
+
+            # 3. MDD モジュール (v2: 29bit 拡張ID + float)
+            if frame.is_extended and ((can_id >> 24) & 0x1F) == MDD_CAN_PREFIX:
+                node_id = (can_id >> 16) & 0xFF
+                msg_type = (can_id >> 8) & 0xFF
+                sub_id = can_id & 0xFF
+
+                if node_id == MDD_NODE_ID_BROADCAST:
+                    targets_mdd = list(self.virtual_mdds.values())
+                else:
+                    if 1 <= node_id <= 254 and node_id not in self.virtual_mdds:
+                        self.virtual_mdds[node_id] = VirtualMddState(f"MDD_{node_id}", node_id)
+                    m = self.virtual_mdds.get(node_id)
+                    targets_mdd = [m] if m is not None else []
+
+                for mdd in targets_mdd:
+                    if msg_type == MDD_MSG_PARAM_PI and sub_id < 4 and frame.dlc >= 8:
+                        mdd.param_pi_rx[sub_id] = True
+                    elif msg_type == MDD_MSG_PARAM_D and sub_id < 4 and frame.dlc >= 8:
+                        _, _, max_pwm, _, _ = struct.unpack("<fbBBB", bytes(frame.data[:8]))
+                        mdd.max_pwm[sub_id] = max(0, min(99, int(max_pwm)))
+                        mdd.param_d_rx[sub_id] = True
+                    elif msg_type == MDD_MSG_MODE and sub_id == 0 and frame.dlc >= 5:
+                        mdd.modes = [max(0, min(2, int(x))) for x in frame.data[:4]]
+                        enable = int(frame.data[4])
+                        if enable == 1 and mdd.all_params_received():
+                            mdd.system_status = 1
+                        elif enable == 0:
+                            mdd.system_status = 0
+                            mdd.targets = [0.0, 0.0, 0.0, 0.0]
+                    elif msg_type == MDD_MSG_COMMAND and sub_id == 0 and frame.dlc >= 6:
+                        cmd, ch_mask, preset, _, _ = struct.unpack("<BBfBB", bytes(frame.data[:8]))
+                        if cmd in (MDD_CMD_ENC_RESET, MDD_CMD_ALL_RESET):
+                            for i in range(4):
+                                if ch_mask & (1 << i):
+                                    mdd.angles[i] = float(preset)
+                        elif cmd == MDD_CMD_ESTOP:
+                            mdd.system_status = 0
+                            mdd.targets = [0.0, 0.0, 0.0, 0.0]
+                    elif msg_type == MDD_MSG_TARGET and sub_id in (0, 1) and frame.dlc >= 8:
+                        t0, t1 = struct.unpack("<ff", bytes(frame.data[:8]))
+                        ch0 = sub_id * 2
+                        mdd.targets[ch0] = float(t0)
+                        mdd.targets[ch0 + 1] = float(t1)
                 return
-
-        # 2. 電磁弁モジュール (BaseID 一致)
-        for b_id, sol in self.virtual_solenoids.items():
-            if can_id == b_id and frame.dlc >= 2:
-                b0 = frame.data[0]
-                b1 = frame.data[1]
-                for i in range(8):
-                    sol.valves[i] = bool((b0 >> i) & 1)
-                for i in range(4):
-                    sol.valves[8 + i] = bool((b1 >> i) & 1)
-                return
-
-        # 2.5 RoboMaster モーター (0x200 / 0x1FF / 0x2FF)
-        if can_id in (0x200, 0x1FF, 0x2FF) and frame.dlc >= 8 and self.virtual_robomas:
-            tx_ch = (frame.header.frame_id or "").strip().lower()
-            slots = struct.unpack(">hhhh", bytes(frame.data[:8]))
-            matched_rm = False
-            for rm in self.virtual_robomas:
-                if rm.tx_can_id != can_id:
-                    continue
-                if tx_ch in ("can1", "can2") and rm.can_channel in ("can1", "can2") and tx_ch != rm.can_channel:
-                    continue
-                rm.cmd_val = int(slots[rm.slot_idx])
-                matched_rm = True
-            if matched_rm:
-                return
-
-        # 3. MDD モジュール (v2: 29bit 拡張ID + float)
-        if frame.is_extended and ((can_id >> 24) & 0x1F) == MDD_CAN_PREFIX:
-            node_id = (can_id >> 16) & 0xFF
-            msg_type = (can_id >> 8) & 0xFF
-            sub_id = can_id & 0xFF
-
-            if node_id == MDD_NODE_ID_BROADCAST:
-                targets_mdd = list(self.virtual_mdds.values())
-            else:
-                if 1 <= node_id <= 254 and node_id not in self.virtual_mdds:
-                    self.virtual_mdds[node_id] = VirtualMddState(f"MDD_{node_id}", node_id)
-                m = self.virtual_mdds.get(node_id)
-                targets_mdd = [m] if m is not None else []
-
-            for mdd in targets_mdd:
-                if msg_type == MDD_MSG_PARAM_PI and sub_id < 4 and frame.dlc >= 8:
-                    mdd.param_pi_rx[sub_id] = True
-                elif msg_type == MDD_MSG_PARAM_D and sub_id < 4 and frame.dlc >= 8:
-                    _, _, max_pwm, _, _ = struct.unpack("<fbBBB", bytes(frame.data[:8]))
-                    mdd.max_pwm[sub_id] = max(0, min(99, int(max_pwm)))
-                    mdd.param_d_rx[sub_id] = True
-                elif msg_type == MDD_MSG_MODE and sub_id == 0 and frame.dlc >= 5:
-                    mdd.modes = [max(0, min(2, int(x))) for x in frame.data[:4]]
-                    enable = int(frame.data[4])
-                    if enable == 1 and mdd.all_params_received():
-                        mdd.system_status = 1
-                    elif enable == 0:
-                        mdd.system_status = 0
-                        mdd.targets = [0.0, 0.0, 0.0, 0.0]
-                elif msg_type == MDD_MSG_COMMAND and sub_id == 0 and frame.dlc >= 6:
-                    cmd, ch_mask, preset, _, _ = struct.unpack("<BBfBB", bytes(frame.data[:8]))
-                    if cmd in (MDD_CMD_ENC_RESET, MDD_CMD_ALL_RESET):
-                        for i in range(4):
-                            if ch_mask & (1 << i):
-                                mdd.angles[i] = float(preset)
-                    elif cmd == MDD_CMD_ESTOP:
-                        mdd.system_status = 0
-                        mdd.targets = [0.0, 0.0, 0.0, 0.0]
-                elif msg_type == MDD_MSG_TARGET and sub_id in (0, 1) and frame.dlc >= 8:
-                    t0, t1 = struct.unpack("<ff", bytes(frame.data[:8]))
-                    ch0 = sub_id * 2
-                    mdd.targets[ch0] = float(t0)
-                    mdd.targets[ch0 + 1] = float(t1)
-            return
 
     def sim_step(self):
         dt = 0.01
         now_msg = self.get_clock().now().to_msg()
 
-        for node_id, mdd in list(self.virtual_mdds.items()):
+        with self._state_lock:
+            mdd_items = list(self.virtual_mdds.items())
+        for node_id, mdd in mdd_items:
             mdd.step(dt)
 
             # A. ステータスフレーム (v2: MSG=0x20, SUB=0)
@@ -497,7 +514,9 @@ class VirtualCanNode(Node):
                 self.can_rx_pub.publish(speed_frame)
 
         # 仮想 RoboMaster モーター更新 & フィードバックフレーム (0x201..0x20B)
-        for rm in list(self.virtual_robomas):
+        with self._state_lock:
+            rm_list = list(self.virtual_robomas)
+        for rm in rm_list:
             rm.step(dt)
             rm_frame = Frame()
             rm_frame.header.stamp = now_msg
@@ -515,11 +534,13 @@ class VirtualCanNode(Node):
             self.can_rx_pub.publish(rm_frame)
 
         # 足回りオドメトリ積算
-        drive_mdd = self.virtual_mdds.get(self.drive_mdd_base_id)
-        if drive_mdd and self.kinematics:
+        with self._state_lock:
+            drive_mdd = self.virtual_mdds.get(self.drive_mdd_base_id)
+            kinematics = self.kinematics
+        if drive_mdd and kinematics:
             # 順運動学で機体速度を計算
             self.linear_x, self.linear_y, self.angular_z = (
-                self.kinematics.compute_forward_from_speeds(drive_mdd.speeds)
+                kinematics.compute_forward_from_speeds(drive_mdd.speeds)
             )
 
             # ロボット座標系からワールド座標系への変換と積分
@@ -575,6 +596,11 @@ class VirtualCanNode(Node):
 
     def publish_sim_ui_state(self):
         """Web UI や外部可視化ツール向け総合ステータス配信"""
+        with self._state_lock:
+            mdds_list = list(self.virtual_mdds.values())
+            servos_list = list(self.virtual_servos.values())
+            solenoids_list = list(self.virtual_solenoids.values())
+            robomas_list = list(self.virtual_robomas)
         data = {
             "pose": {
                 "x": round(self.robot_x, 3),
@@ -594,7 +620,7 @@ class VirtualCanNode(Node):
                     "targets": [round(t, 2) for t in m.targets],
                     "status": m.system_status,
                 }
-                for m in self.virtual_mdds.values()
+                for m in mdds_list
             ],
             "servos": [
                 {
@@ -602,7 +628,7 @@ class VirtualCanNode(Node):
                     "base_id": hex(s.base_id),
                     "angles": s.angles,
                 }
-                for s in self.virtual_servos.values()
+                for s in servos_list
             ],
             "solenoids": [
                 {
@@ -610,7 +636,7 @@ class VirtualCanNode(Node):
                     "base_id": hex(s.base_id),
                     "valves": s.valves,
                 }
-                for s in self.virtual_solenoids.values()
+                for s in solenoids_list
             ],
             "robomas": [
                 {
@@ -621,7 +647,7 @@ class VirtualCanNode(Node):
                     "speed_rpm": round(rm.speed_rpm, 1),
                     "cmd": rm.cmd_val,
                 }
-                for rm in self.virtual_robomas
+                for rm in robomas_list
             ],
         }
         msg = String()

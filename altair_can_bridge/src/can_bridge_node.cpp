@@ -14,6 +14,7 @@
 #include <iostream>
 #include <cstdlib>
 #include <cerrno>
+#include <cstdio>
 #include <termios.h>
 // Linux SocketCAN ヘッダー
 #include <sys/socket.h>
@@ -209,6 +210,23 @@ private:
     return false;
   }
 
+  static int run_sudo_command(const std::string& args)
+  {
+    const char* pw = std::getenv("ALTAIR_SUDO_PASSWORD");
+    if (pw != nullptr && pw[0] != '\0') {
+      std::string cmd = "sudo -S " + args;
+      FILE* pipe = popen(cmd.c_str(), "w");
+      if (!pipe) {
+        return -1;
+      }
+      std::fprintf(pipe, "%s\n", pw);
+      std::fflush(pipe);
+      return pclose(pipe);
+    }
+    std::string cmd = "sudo -n " + args;
+    return std::system(cmd.c_str());
+  }
+
   // --- 3. 接続処理コア ---
   bool trigger_connect(const std::string& req_port, bool auto_connect)
   {
@@ -216,7 +234,7 @@ private:
 
     if (auto_connect) {
       // 事前にslcandをキルしてシリアルポートを解放
-      std::system("echo 'altair' | sudo -S killall slcand 2>/dev/null");
+      run_sudo_command("killall slcand 2>/dev/null");
       std::this_thread::sleep_for(200ms);
 
       port = detect_can_port();
@@ -259,12 +277,12 @@ private:
       script_path = "./src/altair_framework/altair_can_bridge/scripts/setup_slcan.sh";
     }
     
-    std::string cmd = "echo 'altair' | sudo -S bash " + script_path + " " + port + " 1000000";
+    std::string sudo_args = "bash " + script_path + " " + port + " 1000000";
 
-    RCLCPP_INFO(this->get_logger(), "接続スクリプトを実行中: %s", cmd.c_str());
+    RCLCPP_INFO(this->get_logger(), "接続スクリプトを実行中: sudo %s", sudo_args.c_str());
     
     // スクリプトの実行
-    int exit_code = std::system(cmd.c_str());
+    int exit_code = run_sudo_command(sudo_args);
     if (exit_code != 0) {
       RCLCPP_WARN(this->get_logger(), "接続スクリプトが非ゼロで終了しました (コード: %d)。すでに can0 が起動しているか、sudo パスワードが必要です。ソケットバインドを試行します...", exit_code);
     }
@@ -485,7 +503,7 @@ private:
       }
 
       // 未接続時はまずslcandをキルしてポートを解放
-      std::system("echo 'altair' | sudo -S killall slcand 2>/dev/null");
+      run_sudo_command("killall slcand 2>/dev/null");
       std::this_thread::sleep_for(200ms);
 
       std::string port = detect_can_port();
