@@ -16,6 +16,24 @@ from altair_interfaces.srv import ConnectCan, ConnectEthCan, GetAvailablePorts
 from altair_core.paths import get_config_path
 from altair_core.kinematics import ChassisKinematics
 from altair_core.modules.robomas_module import parse_robomas_motor_id, get_robomas_can_ids
+from altair_core.modules.mdd_module import (
+    parse_mdd_node_id,
+    mdd_can_id,
+    MDD_CAN_PREFIX,
+    MDD_NODE_ID_BROADCAST,
+    MDD_MSG_PARAM_PI,
+    MDD_MSG_PARAM_D,
+    MDD_MSG_MODE,
+    MDD_MSG_COMMAND,
+    MDD_MSG_TARGET,
+    MDD_MSG_STATUS,
+    MDD_MSG_DEG,
+    MDD_MSG_RPS,
+    MDD_CMD_ENC_RESET,
+    MDD_CMD_PID_RESET,
+    MDD_CMD_ALL_RESET,
+    MDD_CMD_ESTOP,
+)
 
 try:
     import tf2_ros
@@ -42,18 +60,25 @@ def euler_to_quaternion(roll: float, pitch: float, yaw: float) -> Quaternion:
 
 
 class VirtualMddState:
-    """仮想 MDD モジュール1台分の内部状態"""
-    def __init__(self, name: str, base_id: int):
+    """仮想 MDD モジュール1台分の内部状態 (プロトコル v2)"""
+    def __init__(self, name: str, base_id):
         self.name = name
-        self.base_id = base_id
-        self.system_status = 0  # 0: Setup待ち, 1: 制御実行中
+        self.node_id = parse_mdd_node_id(base_id)
+        self.base_id = self.node_id
+        self.system_status = 0  # 0: 待機, 1: 制御実行中
         self.error_code = 0
         self.limit_switches = [False, False, False, False]
-        self.modes = [0, 0, 0, 0]  # 0: Speed(rps), 1: Angle(deg), 2: Pos(mm)
+        self.modes = [0, 0, 0, 0]  # 0: PWM(-99..99), 1: Speed(rps), 2: Angle(deg)
+        self.max_pwm = [99, 99, 99, 99]
         self.diameters = [100.0, 100.0, 100.0, 100.0]
+        self.param_pi_rx = [False, False, False, False]
+        self.param_d_rx = [False, False, False, False]
         self.targets = [0.0, 0.0, 0.0, 0.0]
-        self.angles = [0.0, 0.0, 0.0, 0.0]  # deg
+        self.angles = [0.0, 0.0, 0.0, 0.0]  # deg (上限ラップなし)
         self.speeds = [0.0, 0.0, 0.0, 0.0]  # rps
+
+    def all_params_received(self) -> bool:
+        return all(self.param_pi_rx) and all(self.param_d_rx)
 
     def step(self, dt: float):
         if self.system_status != 1:
@@ -64,29 +89,21 @@ class VirtualMddState:
             mode = self.modes[i]
             target = self.targets[i]
             if mode == 0:
+                # PWM制御モード (-99..99% を簡易速度モデルへ変換)
+                pwm = max(-float(self.max_pwm[i]), min(float(self.max_pwm[i]), target))
+                target_rps = (pwm / 99.0) * 5.0
+                self.speeds[i] += (target_rps - self.speeds[i]) * min(1.0, dt * 15.0)
+                self.angles[i] += self.speeds[i] * 360.0 * dt
+            elif mode == 1:
                 # 速度制御モード: 1次遅れで目標速度(rps)へ追従
                 self.speeds[i] += (target - self.speeds[i]) * min(1.0, dt * 20.0)
                 self.angles[i] += self.speeds[i] * 360.0 * dt
-            elif mode == 1:
+            else:
                 # 角度制御モード: 目標角度(deg)へ比例追従
                 err_deg = target - self.angles[i]
                 rps = max(-5.0, min(5.0, (err_deg / 360.0) * 5.0))
                 self.speeds[i] = rps
                 self.angles[i] += rps * 360.0 * dt
-            else:
-                # 位置制御モード (mm)
-                dia = max(10.0, abs(self.diameters[i]))
-                target_deg = (target / (math.pi * dia)) * 360.0
-                err_deg = target_deg - self.angles[i]
-                rps = max(-5.0, min(5.0, (err_deg / 360.0) * 5.0))
-                self.speeds[i] = rps
-                self.angles[i] += rps * 360.0 * dt
-
-            # int16_t (0.1deg単位: -3276.8〜+3276.7 deg) 範囲内にラップ
-            if self.angles[i] > 3200.0:
-                self.angles[i] -= 6400.0
-            elif self.angles[i] < -3200.0:
-                self.angles[i] += 6400.0
 
 
 class VirtualServoState:

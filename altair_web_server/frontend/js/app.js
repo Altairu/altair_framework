@@ -1214,9 +1214,9 @@ document.addEventListener("DOMContentLoaded", () => {
             <span class="mdd-ch-badge">M${i}</span>
             <div class="mdd-header-field mdd-mode-field">
               <select class="form-input form-input-sm select-mdd-mode" data-module="${mod.name}" data-motor="${i}" title="制御モード">
-                <option value="0" ${motorParam.mode === 0 ? "selected" : ""}>Speed</option>
-                <option value="1" ${motorParam.mode === 1 ? "selected" : ""}>Angle</option>
-                <option value="2" ${motorParam.mode === 2 ? "selected" : ""}>Pos</option>
+                <option value="0" ${motorParam.mode === 0 ? "selected" : ""}>PWM</option>
+                <option value="1" ${motorParam.mode === 1 ? "selected" : ""}>Speed</option>
+                <option value="2" ${motorParam.mode === 2 ? "selected" : ""}>Angle</option>
               </select>
             </div>
             <div class="mdd-header-field mdd-wheel-field">
@@ -3400,7 +3400,107 @@ document.addEventListener("DOMContentLoaded", () => {
       this.setPreviousStatement(true, null);
       this.setNextStatement(true, null);
       this.setColour(230);
-      this.setTooltip("MDDモータの目標速度/目標角度/目標位置を一括指示します。");
+      this.setTooltip("MDDモータの目標値 (0=PWM / 1=速度rps / 2=角度deg) を一括指示します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['mdd_reset_encoder'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("MDD エンコーダリセット")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('mdd')), "NAME")
+        .appendField("対象")
+        .appendField(new Blockly.FieldDropdown([
+          ["全軸", "15"], ["M1", "1"], ["M2", "2"], ["M3", "4"], ["M4", "8"]
+        ]), "MASK");
+      this.appendValueInput("PRESET")
+        .setCheck("Number")
+        .appendField("プリセット角度(deg)");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(230);
+      this.setTooltip("指定チャンネルのエンコーダ角度をプリセット値にリセットします。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['mdd_reset_pid'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("MDD PIDリセット")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('mdd')), "NAME")
+        .appendField("対象")
+        .appendField(new Blockly.FieldDropdown([
+          ["全軸", "15"], ["M1", "1"], ["M2", "2"], ["M3", "4"], ["M4", "8"]
+        ]), "MASK");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(230);
+      this.setTooltip("指定チャンネルのPID内部状態(積分項・前回偏差)をリセットします。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['mdd_reset_all'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("MDD エンコーダ+PIDリセット")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('mdd')), "NAME")
+        .appendField("対象")
+        .appendField(new Blockly.FieldDropdown([
+          ["全軸", "15"], ["M1", "1"], ["M2", "2"], ["M3", "4"], ["M4", "8"]
+        ]), "MASK");
+      this.appendValueInput("PRESET")
+        .setCheck("Number")
+        .appendField("プリセット角度(deg)");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(230);
+      this.setTooltip("指定チャンネルのエンコーダとPIDを同時にリセットします。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['mdd_set_mode'] = {
+    init: function () {
+      const modeOpts = [["PWM", "0"], ["速度(rps)", "1"], ["角度(deg)", "2"]];
+      this.appendDummyInput()
+        .appendField("MDD 制御モード変更")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('mdd')), "NAME")
+        .appendField("M1").appendField(new Blockly.FieldDropdown(modeOpts), "MODE1")
+        .appendField("M2").appendField(new Blockly.FieldDropdown(modeOpts), "MODE2")
+        .appendField("M3").appendField(new Blockly.FieldDropdown(modeOpts), "MODE3")
+        .appendField("M4").appendField(new Blockly.FieldDropdown(modeOpts), "MODE4");
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(230);
+      this.setTooltip("運転中にMDDの制御モード(0=PWM, 1=速度, 2=角度)を変更します。");
+      this.setHelpUrl("");
+    }
+  };
+
+  Blockly.Blocks['mdd_set_pid'] = {
+    init: function () {
+      this.appendDummyInput()
+        .appendField("MDD PID変更")
+        .appendField(new Blockly.FieldDropdown(getModuleOptionsDropdown('mdd')), "NAME")
+        .appendField("CH")
+        .appendField(new Blockly.FieldDropdown([
+          ["M1", "1"], ["M2", "2"], ["M3", "3"], ["M4", "4"]
+        ]), "CH")
+        .appendField("方向")
+        .appendField(new Blockly.FieldDropdown([["+", "1"], ["-", "-1"]]), "DIR")
+        .appendField("最大PWM")
+        .appendField(new Blockly.FieldNumber(99, 0, 99, 1), "MAX_PWM");
+      this.appendValueInput("KP").setCheck("Number").appendField("P");
+      this.appendValueInput("KI").setCheck("Number").appendField("I");
+      this.appendValueInput("KD").setCheck("Number").appendField("D");
+      this.setInputsInline(true);
+      this.setPreviousStatement(true, null);
+      this.setNextStatement(true, null);
+      this.setColour(230);
+      this.setTooltip("運転中にMDDのPIDゲイン・出力方向・最大PWMを変更します。");
       this.setHelpUrl("");
     }
   };
@@ -4007,6 +4107,65 @@ document.addEventListener("DOMContentLoaded", () => {
     return `self.get_module("${name}").set_targets([${m1}, ${m2}, ${m3}, ${m4}])\n`;
   });
 
+  registerGenerator('mdd_reset_encoder', function (block, generator) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const mask = block.getFieldValue('MASK');
+    const gen = generator || pyGen;
+    const preset = gen.valueToCode(block, 'PRESET', getAtomicOrder()) || '0.0';
+    return `self.get_module("${name}").reset_encoder(${mask}, ${preset})\n`;
+  });
+
+  registerGenerator('mdd_reset_pid', function (block) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const mask = block.getFieldValue('MASK');
+    return `self.get_module("${name}").reset_pid(${mask})\n`;
+  });
+
+  registerGenerator('mdd_reset_all', function (block, generator) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const mask = block.getFieldValue('MASK');
+    const gen = generator || pyGen;
+    const preset = gen.valueToCode(block, 'PRESET', getAtomicOrder()) || '0.0';
+    return `self.get_module("${name}").reset_all(${mask}, ${preset})\n`;
+  });
+
+  registerGenerator('mdd_set_mode', function (block) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const m1 = block.getFieldValue('MODE1');
+    const m2 = block.getFieldValue('MODE2');
+    const m3 = block.getFieldValue('MODE3');
+    const m4 = block.getFieldValue('MODE4');
+    return `self.get_module("${name}").set_modes([${m1}, ${m2}, ${m3}, ${m4}])\n`;
+  });
+
+  registerGenerator('mdd_set_pid', function (block, generator) {
+    const root = block.getRootBlock();
+    if (!root || root.type !== 'event_macro') return '';
+    const name = block.getFieldValue('NAME');
+    if (name === 'none') return '';
+    const ch = block.getFieldValue('CH');
+    const dir = block.getFieldValue('DIR');
+    const maxPwm = block.getFieldValue('MAX_PWM');
+    const gen = generator || pyGen;
+    const order = getAtomicOrder();
+    const kp = gen.valueToCode(block, 'KP', order) || '10.0';
+    const ki = gen.valueToCode(block, 'KI', order) || '0.0';
+    const kd = gen.valueToCode(block, 'KD', order) || '0.0';
+    return `self.get_module("${name}").set_pid(${ch}, ${kp}, ${ki}, ${kd}, ${dir}, ${maxPwm})\n`;
+  });
+
   registerGenerator('servo_move', function (block, generator) {
     const root = block.getRootBlock();
     if (!root || root.type !== 'event_macro') return '';
@@ -4443,6 +4602,19 @@ if __name__ == '__main__':
           <value name="M2"><block type="math_number"><field name="NUM">0</field></block></value>
           <value name="M3"><block type="math_number"><field name="NUM">0</field></block></value>
           <value name="M4"><block type="math_number"><field name="NUM">0</field></block></value>
+        </block>
+        <block type="mdd_set_mode"></block>
+        <block type="mdd_set_pid">
+          <value name="KP"><block type="math_number"><field name="NUM">10</field></block></value>
+          <value name="KI"><block type="math_number"><field name="NUM">0</field></block></value>
+          <value name="KD"><block type="math_number"><field name="NUM">0</field></block></value>
+        </block>
+        <block type="mdd_reset_encoder">
+          <value name="PRESET"><block type="math_number"><field name="NUM">0</field></block></value>
+        </block>
+        <block type="mdd_reset_pid"></block>
+        <block type="mdd_reset_all">
+          <value name="PRESET"><block type="math_number"><field name="NUM">0</field></block></value>
         </block>
         <block type="robot_kinematics">
           <field name="TYPE">4_MECANUM</field>

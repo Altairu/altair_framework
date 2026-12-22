@@ -252,12 +252,14 @@ WebGUI を起動せず、ターミナルだけでパラメータ送信や Blockl
 | CAN ID (Hex) | 方向 | モジュール | 内容 | DLC | 周期 |
 |---|---|---|---|---|---|
 | `0x100` *(BaseID)* | PC ➔ MCU | **Servo** | 6ch 角度指令 (`uint8` × 6ch, 0〜180度) | 6 B | 可変 (1〜10 ms, 初期値 1 ms) |
-| `0x200`〜`0x203` *(BaseID+0..3)* | PC ➔ MCU | **MDD** | Motor 1〜4 PIDゲイン(`×1000`) ＆ 車輪径[mm]×方向符号 (`int16` × 4) | 8 B | 制御開始時 |
-| `0x210` *(BaseID+0x10)* | PC ➔ MCU | **MDD** | 4ch 制御モード設定 (`uint8` × 4: `0`=速度, `1`=角度, `2`=位置) | 4 B | 制御開始時 |
-| `0x220` *(BaseID+0x20)* | PC ➔ MCU | **MDD** | 4ch 目標値指令 (`int16` × 4, 物理値 `×10`) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |
-| `0x230` *(BaseID+0x30)* | MCU ➔ PC | **MDD** | ステータス返信 (Limit SW1〜4, ErrorCode, SystemStatus) | 8 B | 10 ms |
-| `0x240` *(BaseID+0x40)* | MCU ➔ PC | **MDD** | 4ch エンコーダ現在角度 (`int16` × 4, `0.1 deg` 単位) | 8 B | 10 ms |
-| `0x250` *(BaseID+0x50)* | MCU ➔ PC | **MDD** | 4ch エンコーダ現在速度 (`int16` × 4, `0.01 rps` 単位) | 8 B | 10 ms |
+| `0x1E<NN>0100`〜`0103` *(拡張29bit)* | PC ➔ MCU | **MDD** | Motor 1〜4 PID ゲイン P/I (`float` × 2) | 8 B | 制御開始時 / 運転中変更 |
+| `0x1E<NN>0200`〜`0203` *(拡張29bit)* | PC ➔ MCU | **MDD** | Motor 1〜4 PID ゲイン D (`float`) / 方向 (`int8`) / 最大 PWM (`uint8`) | 8 B | 制御開始時 / 運転中変更 |
+| `0x1E<NN>0300` *(拡張29bit)* | PC ➔ MCU | **MDD** | 4ch 制御モード (`uint8` × 4: `0`=PWM, `1`=速度, `2`=角度) + enable | 8 B | 制御開始時 / 運転中変更 |
+| `0x1E<NN>0400` *(拡張29bit)* | PC ➔ MCU | **MDD** | 制御コマンド (エンコーダリセット / PID リセット / 同時リセット / 緊急停止) | 8 B | 随時 |
+| `0x1E<NN>1000`〜`1001` *(拡張29bit)* | PC ➔ MCU | **MDD** | 目標値 M1/M2, M3/M4 (`float` × 2) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |
+| `0x1E<NN>2000` *(拡張29bit)* | MCU ➔ PC | **MDD** | ステータス返信 (Limit SW1〜4, ErrorCode, SystemStatus, 現在モードパック) | 8 B | 10〜15 ms |
+| `0x1E<NN>2100`〜`2101` *(拡張29bit)* | MCU ➔ PC | **MDD** | エンコーダ現在角度 M1/M2, M3/M4 (`float [deg]` × 2) | 8 B | 10〜15 ms |
+| `0x1E<NN>2200`〜`2201` *(拡張29bit)* | MCU ➔ PC | **MDD** | エンコーダ現在速度 M1/M2, M3/M4 (`float [rps]` × 2) | 8 B | 10〜15 ms |
 | `0x300` *(BaseID)* | PC ➔ MCU | **Solenoid** | 12ch 電磁弁 ON/OFF ビットマップ (`uint16` リトルエンディアン) | 2 B | 可変 (1〜10 ms, 初期値 1 ms) |
 | `0x200` / `0x1FF` | PC ➔ ESC | **RoboMaster M3508 / M2006** | 4軸電流指令 (各軸 `int16` ビッグエンディアン, ID 1〜4 が `0x200` / ID 5〜8 が `0x1FF`) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |
 | `0x1FF` / `0x2FF` | PC ➔ Motor | **RoboMaster GM6020** | 4軸電圧指令 (各軸 `int16` ビッグエンディアン, ID 1〜4 が `0x1FF` / ID 5〜7 が `0x2FF`) | 8 B | 可変 (1〜10 ms, 初期値 1 ms) |

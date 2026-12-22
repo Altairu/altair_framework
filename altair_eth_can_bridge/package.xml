@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_xml_model.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>altair_eth_can_bridge</name>
-  <version>1.0.0</version>
+  <version>2.0.0</version>
   <description>Ethernet-CAN 変換モジュール (TCP / Analyzer Mode) ⇔ ROS2 raw CAN ブリッジノード</description>
   <maintainer email="106no@users.noreply.github.com">USER</maintainer>
   <license>MIT</license>

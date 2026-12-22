@@ -219,6 +219,7 @@ class WebServerROSNode(Node):
                     "limit_switches": [bool(x) for x in msg.limit_switches],
                     "error_code": int(msg.error_code),
                     "system_status": int(msg.system_status),
+                    "modes": [int(x) for x in msg.modes],
                     "angles": [float(x) for x in msg.angles],
                     "speeds": [float(x) for x in msg.speeds]
                 }
@@ -423,6 +424,14 @@ class WebServerROSNode(Node):
         return get_config_path()
 
     # --- コマンドパブリッシュヘルパー ---
+    def publish_mdd_control_cmd(self, name, payload: dict):
+        topic = f"/altair/{name}/control_cmd"
+        if topic not in self.publishers_dict:
+            self.publishers_dict[topic] = self.create_publisher(String, topic, 10)
+        msg = String()
+        msg.data = json.dumps(payload)
+        self.publishers_dict[topic].publish(msg)
+
     def publish_mdd_cmd(self, name, targets):
         topic = f"/altair/{name}/cmd"
         if topic not in self.publishers_dict:
@@ -1124,6 +1133,30 @@ async def websocket_endpoint(websocket: WebSocket):
 
             if msg_type == "mdd_cmd":
                 ros_node.publish_mdd_cmd(name, msg.get("targets", []))
+            elif msg_type == "mdd_control_cmd":
+                cmd_map = {1: "enc_reset", 2: "pid_reset", 3: "all_reset", 4: "estop"}
+                action = cmd_map.get(int(msg.get("cmd_type", 0)), msg.get("action", ""))
+                ros_node.publish_mdd_control_cmd(name, {
+                    "action": action,
+                    "ch_mask": int(msg.get("ch_mask", 0x0F)) & 0x0F,
+                    "preset_deg": float(msg.get("preset_deg", 0.0)),
+                })
+            elif msg_type == "mdd_set_mode":
+                ros_node.publish_mdd_control_cmd(name, {
+                    "action": "set_mode",
+                    "modes": list(msg.get("modes", [0, 0, 0, 0]))[:4],
+                    "enable": bool(msg.get("enable", True)),
+                })
+            elif msg_type == "mdd_set_pid":
+                ros_node.publish_mdd_control_cmd(name, {
+                    "action": "set_pid",
+                    "channel": int(msg.get("channel", 1)),
+                    "p": float(msg.get("p", 0.0)),
+                    "i": float(msg.get("i", 0.0)),
+                    "d": float(msg.get("d", 0.0)),
+                    "direction": int(msg.get("direction", 1)),
+                    "max_pwm": int(msg.get("max_pwm", 99)),
+                })
             elif msg_type == "servo_cmd":
                 ros_node.publish_servo_cmd(name, msg.get("angles", []))
             elif msg_type == "solenoid_cmd":

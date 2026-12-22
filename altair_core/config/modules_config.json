@@ -4,7 +4,7 @@
     {
       "name": "MDD1",
       "type": "mdd",
-      "base_id": "0x200",
+      "base_id": "1",
       "description": "走行用4chモータドライバ",
       "parameters": {
         "m1": {
@@ -13,7 +13,8 @@
           "d": 0,
           "diameter": 100,
           "direction": 1,
-          "mode": 0
+          "mode": 1,
+          "max_pwm": 99
         },
         "m2": {
           "p": 10,
@@ -21,7 +22,8 @@
           "d": 0,
           "diameter": 100,
           "direction": 1,
-          "mode": 0
+          "mode": 1,
+          "max_pwm": 99
         },
         "m3": {
           "p": 10,
@@ -29,7 +31,8 @@
           "d": 0,
           "diameter": 100,
           "direction": 1,
-          "mode": 0
+          "mode": 1,
+          "max_pwm": 99
         },
         "m4": {
           "p": 10,
@@ -37,7 +40,8 @@
           "d": 0,
           "diameter": 100,
           "direction": 1,
-          "mode": 0
+          "mode": 1,
+          "max_pwm": 99
         }
       }
     }

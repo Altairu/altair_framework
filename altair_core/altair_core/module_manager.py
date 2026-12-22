@@ -20,7 +20,17 @@ from altair_interfaces.srv import TriggerControl
 from altair_core.paths import get_config_path
 from altair_core.kinematics import ChassisKinematics
 from altair_core.modules import BaseModulePlugin, discover_module_plugins, get_module_plugin_class
-from altair_core.modules.mdd_module import MddModulePlugin
+from altair_core.modules.mdd_module import (
+    MddModulePlugin,
+    mdd_can_id,
+    parse_mdd_node_id,
+    MDD_MSG_PARAM_PI,
+    MDD_MSG_PARAM_D,
+    MDD_MSG_MODE,
+    MDD_MSG_COMMAND,
+    MDD_MSG_TARGET,
+    MDD_CMD_ESTOP,
+)
 from altair_core.modules.robomas_module import RobomasModulePlugin
 from altair_core.modules.robostride_module import RobStrideModulePlugin
 from altair_core.modules.vesc_module import VescModulePlugin, CAN_PACKET_SET_CURRENT
@@ -472,45 +482,56 @@ class ModuleManager(Node):
                 )
                 if mod is None:
                     return
-                base_id = int(str(mod["base_id"]), 16)
+                node_id = parse_mdd_node_id(mod.get("base_id", "1"))
                 mod_ch = BaseModulePlugin.normalize_can_channel(mod.get("can_channel", ""))
                 params = dict(mod.get("parameters", {}))
 
             self.publish_ui_log(
-                f"[AUTO-PARAM] マイコン '{name}' の待機状態を検知したため、最新パラメータを自動送信します..."
+                f"[AUTO-PARAM] マイコン '{name}' (NodeID:{node_id}) の待機状態を検知したため、最新パラメータを自動送信します..."
             )
 
-            # 1. M1〜M4のPIDゲインおよび車輪径の送信 (Base ID + 0x00 .. 0x03)
+            cfg_frame_id = f"{mod_ch}:config" if mod_ch else ":config"
+
+            # 1. M1〜M4のPIDゲイン P/I および D/出力設定の送信 (MSG=0x01, 0x02 / SUB=0..3)
             for idx, motor_key in enumerate(['m1', 'm2', 'm3', 'm4']):
                 with self._state_lock:
                     if not self.config.get("auto_send_params", False) or self.emergency_stopped or self.is_sending_params:
                         return
-                m_param = params.get(motor_key, {"p": 1.0, "i": 0.0, "d": 0.0, "diameter": 100.0, "direction": 1})
-                p_gain = max(-32768, min(32767, int(float(m_param.get('p', 1.0)) * 1000)))
-                i_gain = max(-32768, min(32767, int(float(m_param.get('i', 0.0)) * 1000)))
-                d_gain = max(-32768, min(32767, int(float(m_param.get('d', 0.0)) * 1000)))
-                diameter = float(m_param.get('diameter', 100.0))
-                direction = float(m_param.get('direction', 1.0))
-                diameter_dir = max(-32768, min(32767, int(diameter * direction)))
-                payload = struct.pack('<hhhh', p_gain, i_gain, d_gain, diameter_dir)
+                m_param = params.get(motor_key, {"p": 1.0, "i": 0.0, "d": 0.0, "direction": 1, "max_pwm": 99})
+                kp = float(m_param.get('p', 1.0))
+                ki = float(m_param.get('i', 0.0))
+                kd = float(m_param.get('d', 0.0))
+                direction = -1 if int(float(m_param.get('direction', 1))) < 0 else 1
+                max_pwm = max(0, min(99, int(m_param.get('max_pwm', 99))))
 
-                frame = Frame()
-                frame.header.stamp = self.get_clock().now().to_msg()
-                frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
-                frame.id = base_id + idx
-                frame.dlc = 8
-                frame.is_extended = False
-                frame.is_rtr = False
-                frame.data = list(payload)
-                self.can_tx_pub.publish(frame)
-                time.sleep(0.035)
+                pi_frame = Frame()
+                pi_frame.header.stamp = self.get_clock().now().to_msg()
+                pi_frame.header.frame_id = cfg_frame_id
+                pi_frame.id = mdd_can_id(node_id, MDD_MSG_PARAM_PI, idx)
+                pi_frame.dlc = 8
+                pi_frame.is_extended = True
+                pi_frame.is_rtr = False
+                pi_frame.data = list(struct.pack('<ff', kp, ki))
+                self.can_tx_pub.publish(pi_frame)
+                time.sleep(0.025)
 
-            # 2. 4chモード設定 (Base ID + 0x10)
+                d_frame = Frame()
+                d_frame.header.stamp = self.get_clock().now().to_msg()
+                d_frame.header.frame_id = cfg_frame_id
+                d_frame.id = mdd_can_id(node_id, MDD_MSG_PARAM_D, idx)
+                d_frame.dlc = 8
+                d_frame.is_extended = True
+                d_frame.is_rtr = False
+                d_frame.data = list(struct.pack('<fbBBB', kd, direction, max_pwm, 0, 0))
+                self.can_tx_pub.publish(d_frame)
+                time.sleep(0.025)
+
+            # 2. 4chモード設定 + enable=1 (MSG=0x03)
             modes = [
-                int(params.get('m1', {}).get('mode', 0)),
-                int(params.get('m2', {}).get('mode', 0)),
-                int(params.get('m3', {}).get('mode', 0)),
-                int(params.get('m4', {}).get('mode', 0)),
+                max(0, min(2, int(params.get('m1', {}).get('mode', 0)))),
+                max(0, min(2, int(params.get('m2', {}).get('mode', 0)))),
+                max(0, min(2, int(params.get('m3', {}).get('mode', 0)))),
+                max(0, min(2, int(params.get('m4', {}).get('mode', 0)))),
             ]
             with self._state_lock:
                 if not self.config.get("auto_send_params", False) or self.emergency_stopped or self.is_sending_params:
@@ -519,25 +540,26 @@ class ModuleManager(Node):
 
             mode_frame = Frame()
             mode_frame.header.stamp = self.get_clock().now().to_msg()
-            mode_frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
-            mode_frame.id = base_id + 0x10
-            mode_frame.dlc = 4
-            mode_frame.is_extended = False
+            mode_frame.header.frame_id = cfg_frame_id
+            mode_frame.id = mdd_can_id(node_id, MDD_MSG_MODE, 0)
+            mode_frame.dlc = 8
+            mode_frame.is_extended = True
             mode_frame.is_rtr = False
-            mode_frame.data = modes + [0] * 4
+            mode_frame.data = modes + [1, 0, 0, 0]
             self.can_tx_pub.publish(mode_frame)
             time.sleep(0.040)
 
             # 3. 起動直後のタイムアウト防止用ゼロ指令と応答待機
-            zero_frame = Frame()
-            zero_frame.header.stamp = self.get_clock().now().to_msg()
-            zero_frame.header.frame_id = mod_ch
-            zero_frame.id = base_id + 0x20
-            zero_frame.dlc = 8
-            zero_frame.is_extended = False
-            zero_frame.is_rtr = False
-            zero_frame.data = [0] * 8
-            self.can_tx_pub.publish(zero_frame)
+            for sub_id in (0, 1):
+                zero_frame = Frame()
+                zero_frame.header.stamp = self.get_clock().now().to_msg()
+                zero_frame.header.frame_id = mod_ch
+                zero_frame.id = mdd_can_id(node_id, MDD_MSG_TARGET, sub_id)
+                zero_frame.dlc = 8
+                zero_frame.is_extended = True
+                zero_frame.is_rtr = False
+                zero_frame.data = [0] * 8
+                self.can_tx_pub.publish(zero_frame)
 
             wait_start = time.monotonic()
             confirmed = False
@@ -591,63 +613,69 @@ class ModuleManager(Node):
 
     def send_single_mdd_params(self, module, all_mdd_modules):
         name = module['name']
-        base_id = int(str(module['base_id']), 16)
+        node_id = parse_mdd_node_id(module.get('base_id', '1'))
         mod_ch = BaseModulePlugin.normalize_can_channel(module.get('can_channel', ''))
+        cfg_frame_id = f"{mod_ch}:config" if mod_ch else ":config"
         params = module.get('parameters', {})
 
-        # 4つのモータ (m1〜m4) のゲイン・直径・方向を送信 (35ms間隔)
+        # 4つのモータ (m1〜m4) のゲイン P/I および D/出力設定を送信
         for idx, motor_key in enumerate(['m1', 'm2', 'm3', 'm4']):
-            m_param = params.get(motor_key, {"p": 1.0, "i": 0.0, "d": 0.0, "diameter": 100.0, "direction": 1})
+            m_param = params.get(motor_key, {"p": 1.0, "i": 0.0, "d": 0.0, "direction": 1, "max_pwm": 99})
+            kp = float(m_param.get('p', 1.0))
+            ki = float(m_param.get('i', 0.0))
+            kd = float(m_param.get('d', 0.0))
+            direction = -1 if int(float(m_param.get('direction', 1))) < 0 else 1
+            max_pwm = max(0, min(99, int(m_param.get('max_pwm', 99))))
 
-            p_gain = max(-32768, min(32767, int(float(m_param.get('p', 1.0)) * 1000)))
-            i_gain = max(-32768, min(32767, int(float(m_param.get('i', 0.0)) * 1000)))
-            d_gain = max(-32768, min(32767, int(float(m_param.get('d', 0.0)) * 1000)))
+            pi_frame = Frame()
+            pi_frame.header.stamp = self.get_clock().now().to_msg()
+            pi_frame.header.frame_id = cfg_frame_id
+            pi_frame.id = mdd_can_id(node_id, MDD_MSG_PARAM_PI, idx)
+            pi_frame.dlc = 8
+            pi_frame.is_extended = True
+            pi_frame.is_rtr = False
+            pi_frame.data = list(struct.pack('<ff', kp, ki))
+            self.can_tx_pub.publish(pi_frame)
+            time.sleep(0.025)
 
-            diameter = float(m_param.get('diameter', 100.0))
-            direction = float(m_param.get('direction', 1.0))
-            diameter_dir = max(-32768, min(32767, int(diameter * direction)))
-
-            payload = struct.pack('<hhhh', p_gain, i_gain, d_gain, diameter_dir)
-            motor_id = base_id + idx
-
-            frame = Frame()
-            frame.header.stamp = self.get_clock().now().to_msg()
-            frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
-            frame.id = motor_id
-            frame.dlc = 8
-            frame.is_extended = False
-            frame.is_rtr = False
-            frame.data = list(payload)
-            self.can_tx_pub.publish(frame)
+            d_frame = Frame()
+            d_frame.header.stamp = self.get_clock().now().to_msg()
+            d_frame.header.frame_id = cfg_frame_id
+            d_frame.id = mdd_can_id(node_id, MDD_MSG_PARAM_D, idx)
+            d_frame.dlc = 8
+            d_frame.is_extended = True
+            d_frame.is_rtr = False
+            d_frame.data = list(struct.pack('<fbBBB', kd, direction, max_pwm, 0, 0))
+            self.can_tx_pub.publish(d_frame)
 
             self.get_logger().info(
-                f"パラメータ送信: {module['name']} M{idx+1} (ID:{hex(motor_id)}) "
-                f"P={p_gain}, I={i_gain}, D={d_gain}, 車輪={diameter_dir}"
+                f"パラメータ送信: {module['name']} M{idx+1} (NodeID:{node_id}) "
+                f"P={kp}, I={ki}, D={kd}, dir={direction}, max_pwm={max_pwm}"
             )
-            time.sleep(0.035)
+            time.sleep(0.025)
             self.send_keepalive_to_mdds(all_mdd_modules)
 
-        # 4ch モード設定 (Base ID + 0x10 = 例: 0x210) の送信
+        # 4ch モード設定 + enable=1 (MSG=0x03) の送信
         modes = [
-            int(params.get('m1', {}).get('mode', 0)),
-            int(params.get('m2', {}).get('mode', 0)),
-            int(params.get('m3', {}).get('mode', 0)),
-            int(params.get('m4', {}).get('mode', 0))
+            max(0, min(2, int(params.get('m1', {}).get('mode', 0)))),
+            max(0, min(2, int(params.get('m2', {}).get('mode', 0)))),
+            max(0, min(2, int(params.get('m3', {}).get('mode', 0)))),
+            max(0, min(2, int(params.get('m4', {}).get('mode', 0)))),
         ]
-        mode_payload = modes + [0] * 4
+        mode_payload = modes + [1, 0, 0, 0]
 
         mode_frame = Frame()
         mode_frame.header.stamp = self.get_clock().now().to_msg()
-        mode_frame.header.frame_id = f"{mod_ch}:config" if mod_ch else ":config"
-        mode_frame.id = base_id + 0x10
-        mode_frame.dlc = 4
-        mode_frame.is_extended = False
+        mode_frame.header.frame_id = cfg_frame_id
+        mode_frame.id = mdd_can_id(node_id, MDD_MSG_MODE, 0)
+        mode_frame.dlc = 8
+        mode_frame.is_extended = True
         mode_frame.is_rtr = False
         mode_frame.data = mode_payload
         self.can_tx_pub.publish(mode_frame)
 
         self.mdd_param_sent_at[name] = time.monotonic()
-        self.get_logger().info(f"モード設定送信: {module['name']} (ID:{hex(base_id + 0x10)}) モード={modes}")
+        self.get_logger().info(f"モード設定送信: {module['name']} (NodeID:{node_id}) モード={modes}")
         time.sleep(0.040)
 
         # 起動直後のマイコンのCAN受信タイムアウト防止用として初期目標値(0)を即座に送信

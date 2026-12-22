@@ -289,7 +289,7 @@ private:
     item.payload_len = is_ext ? 30 : 20;
     item.send_can1 = send_can1;
     item.send_can2 = send_can2;
-    item.is_config_frame = !is_ext && explicit_config;
+    item.is_config_frame = explicit_config;
 
     std::lock_guard<std::mutex> lock(tx_queue_mutex_);
     if (item.is_config_frame) {
