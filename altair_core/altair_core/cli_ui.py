@@ -29,9 +29,9 @@ from altair_interfaces.srv import ConnectEthCan, StartBehavior, TriggerControl
 
 from altair_core.paths import get_config_path, get_user_behaviors_dir
 
-RATE_PRESETS = (100, 500, 1000)
+RATE_PRESETS = (100, 200, 500, 1000)
 CAN_CHANNELS = ("can1", "can2", "both")
-DEFAULT_RATE_HZ = 1000
+DEFAULT_RATE_HZ = 200
 BLOCKLY_SCRIPT_NAME = "blockly_behavior.py"
 MODULE_TYPES = ("mdd", "servo", "solenoid", "robomas", "robostride", "vesc")
 DEFAULT_BASE_IDS = {
@@ -1000,7 +1000,7 @@ def _parse_cli_args():
         "--rate",
         type=int,
         choices=list(RATE_PRESETS),
-        help="CAN 制御通信周期を変更する (100 / 500 / 1000)",
+        help="CAN 制御通信周期を変更する (100 / 200 / 500 / 1000)",
     )
     group.add_argument(
         "--list",

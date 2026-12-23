@@ -1066,7 +1066,7 @@ async def get_current_config():
     if os.path.exists(config_path):
         with open(config_path, 'r', encoding='utf-8') as f:
             return json.load(f)
-    return {"control_rate_hz": 1000, "modules": []}
+    return {"control_rate_hz": 200, "modules": []}
 
 
 @app.post("/api/config/update")
