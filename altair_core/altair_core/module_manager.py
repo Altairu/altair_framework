@@ -35,7 +35,7 @@ from altair_core.modules.robomas_module import RobomasModulePlugin
 from altair_core.modules.robostride_module import RobStrideModulePlugin
 from altair_core.modules.vesc_module import VescModulePlugin, CAN_PACKET_SET_CURRENT
 
-DEFAULT_CONTROL_RATE_HZ = 1000
+DEFAULT_CONTROL_RATE_HZ = 200
 
 
 class ModuleManager(Node):
@@ -44,14 +44,14 @@ class ModuleManager(Node):
         self.callback_group = ReentrantCallbackGroup()
 
         # パブリッシャ: CAN送信用のトピック
-        self.can_tx_pub = self.create_publisher(Frame, '/altair/can/tx', 100)
+        self.can_tx_pub = self.create_publisher(Frame, '/altair/can/tx', 32)
 
         # パブリッシャ: Web UIコンソールへのシステムログ通知用
         self.behavior_log_pub = self.create_publisher(String, '/altair/behavior/log', 50)
 
         # サブスクライバ: NUC/ブリッジからのCAN受信用のトピック
         self.can_rx_sub = self.create_subscription(
-            Frame, '/altair/can/rx', self.handle_can_rx_callback, 100,
+            Frame, '/altair/can/rx', self.handle_can_rx_callback, 32,
             callback_group=self.callback_group
         )
 
@@ -225,7 +225,7 @@ class ModuleManager(Node):
             self._update_control_timer()
 
     def _normalize_control_rate_hz(self, raw_value) -> int:
-        """control_rate_hz を 1〜1000 の整数に正規化する。不正値や0以下はデフォルト値(1000Hz)を返す。"""
+        """control_rate_hz を 1〜1000 の整数に正規化する。不正値や0以下はデフォルト値(200Hz)を返す。"""
         try:
             val = int(round(float(raw_value)))
         except (TypeError, ValueError):

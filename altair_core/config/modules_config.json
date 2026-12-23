@@ -1,5 +1,5 @@
 {
-  "control_rate_hz": 1000,
+  "control_rate_hz": 200,
   "modules": [
     {
       "name": "MDD1",

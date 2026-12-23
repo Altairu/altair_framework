@@ -1127,7 +1127,7 @@ document.addEventListener("DOMContentLoaded", () => {
       updateCanFilterSelectOptions();
 
       if (el.selCanRate) {
-        const rate = Number(state.config?.control_rate_hz) || 1000;
+        const rate = Number(state.config?.control_rate_hz) || 200;
         el.selCanRate.value = String(rate);
       }
       updateRateUsbHint();

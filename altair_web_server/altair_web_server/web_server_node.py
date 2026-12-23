@@ -3,6 +3,7 @@ import json
 import math
 import shutil
 import threading
+import time
 import asyncio
 import subprocess
 import platform
@@ -104,13 +105,21 @@ class WebServerROSNode(Node):
 
         # 生CAN送受信フレーム監視サブスクライバ (Web UI システム送受信CANログ用)
         self.can_rx_sub = self.create_subscription(
-            Frame, '/altair/can/rx', self.can_rx_raw_callback, 200,
+            Frame, '/altair/can/rx', self.can_rx_raw_callback, 20,
             callback_group=self.callback_group
         )
         self.can_tx_sub = self.create_subscription(
-            Frame, '/altair/can/tx', self.can_tx_raw_callback, 200,
+            Frame, '/altair/can/tx', self.can_tx_raw_callback, 20,
             callback_group=self.callback_group
         )
+
+        # 低スペックPC向けWebSocket配信スロットリング管理
+        self._ws_throttle_lock = threading.Lock()
+        self._last_fb_broadcast = {}
+        self._last_mdd_state_sig = {}
+        self._last_raw_can_broadcast = {}
+        self.fb_broadcast_interval_sec = 0.04      # フィードバック最大25Hz
+        self.raw_can_broadcast_interval_sec = 0.10 # 生CANログID別最大10Hz
 
         # 汎用的に動的生成されたMDDフィードバックをキャプチャするサブスクライバ
         self._sub_lock = threading.Lock()
@@ -218,10 +227,44 @@ class WebServerROSNode(Node):
             except Exception as e:
                 self.get_logger().error(f"MDDトピック同期失敗: {str(e)}")
 
+    def _should_broadcast_feedback(self, msg_type: str, name: str, force: bool = False) -> bool:
+        """フィードバック配信を一定周期に間引く。force=Trueの場合は即時送信する。"""
+        now = time.monotonic()
+        key = (msg_type, name)
+        with self._ws_throttle_lock:
+            last = self._last_fb_broadcast.get(key, 0.0)
+            if not force and (now - last) < self.fb_broadcast_interval_sec:
+                return False
+            self._last_fb_broadcast[key] = now
+            return True
+
+    def _should_broadcast_raw_can(self, direction: str, ch: str, can_id: int) -> bool:
+        """生CANログ配信を(方向, チャンネル, ID)ごとに一定周期へ間引く。"""
+        now = time.monotonic()
+        key = (direction, ch, can_id)
+        with self._ws_throttle_lock:
+            last = self._last_raw_can_broadcast.get(key, 0.0)
+            if (now - last) < self.raw_can_broadcast_interval_sec:
+                return False
+            self._last_raw_can_broadcast[key] = now
+            return True
+
     def make_mdd_feedback_callback(self, name):
         def callback(msg):
             if not manager.active_connections:
                 return
+            state_sig = (
+                int(msg.system_status),
+                int(msg.error_code),
+                tuple(bool(x) for x in msg.limit_switches),
+                tuple(int(x) for x in msg.modes),
+            )
+            with self._ws_throttle_lock:
+                force = (self._last_mdd_state_sig.get(name) != state_sig)
+            if not self._should_broadcast_feedback("mdd_feedback", name, force=force):
+                return
+            with self._ws_throttle_lock:
+                self._last_mdd_state_sig[name] = state_sig
             telemetry_data = {
                 "type": "mdd_feedback",
                 "name": name,
@@ -243,6 +286,8 @@ class WebServerROSNode(Node):
     def make_robostride_feedback_callback(self, name):
         def callback(msg):
             if not manager.active_connections:
+                return
+            if not self._should_broadcast_feedback("robostride_feedback", name):
                 return
             telemetry_data = {
                 "type": "robostride_feedback",
@@ -267,6 +312,8 @@ class WebServerROSNode(Node):
     def make_vesc_feedback_callback(self, name):
         def callback(msg):
             if not manager.active_connections:
+                return
+            if not self._should_broadcast_feedback("vesc_feedback", name):
                 return
             telemetry_data = {
                 "type": "vesc_feedback",
@@ -300,6 +347,8 @@ class WebServerROSNode(Node):
         def callback(msg):
             if not manager.active_connections:
                 return
+            if not self._should_broadcast_feedback("robomas_feedback", name):
+                return
             telemetry_data = {
                 "type": "robomas_feedback",
                 "name": name,
@@ -332,6 +381,10 @@ class WebServerROSNode(Node):
     def can_rx_raw_callback(self, msg: Frame):
         if not manager.active_connections:
             return
+        raw_ch = (msg.header.frame_id or "").split(":", 1)[0]
+        ch = raw_ch if raw_ch else self.active_can_channel
+        if not self._should_broadcast_raw_can("RX", ch, int(msg.id)):
+            return
         line = self._format_raw_can_frame("RX", msg)
         asyncio.run_coroutine_threadsafe(
             manager.broadcast({"type": "raw_can_frame", "data": line}),
@@ -340,6 +393,10 @@ class WebServerROSNode(Node):
 
     def can_tx_raw_callback(self, msg: Frame):
         if not manager.active_connections:
+            return
+        raw_ch = (msg.header.frame_id or "").split(":", 1)[0]
+        ch = raw_ch if raw_ch else self.active_can_channel
+        if not self._should_broadcast_raw_can("TX", ch, int(msg.id)):
             return
         line = self._format_raw_can_frame("TX", msg)
         asyncio.run_coroutine_threadsafe(
